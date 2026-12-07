@@ -47,6 +47,7 @@ money/
   page.py        台账 + 指数 → 产品页 HTML
   health.py      份额数据逐日体检
   freshness.py   "数据未就绪"与"非交易日"的判定
+  assets/        随仓库分发的 echarts.min.js（离线可用）
 scripts/daily.py 每日入口（build → ledger → page → 摘要）
 data/evidence/   入仓的证据台账（ledger.csv）
 output/          产物：台账、页面、状态（gitignore）
@@ -60,8 +61,9 @@ tests/           纯单测 4 组 + 1 个真实数据冒烟
    上涨家数占比、涨停/跌停家数那套口径留在 market-lens，本仓**故意不复制**
    （复制会形成两套并行的宽度口径）。判断因此从"广度是否修复"降级为
    "指数是否响应"，这是能力边界，不是省略。
-2. **页面不是自包含的**。图表用 ECharts，通过 CDN 引入；离线打开会没有图。
-   要用于公众号或离线交付，需要把 echarts 落到本地（v1.1）。
+2. **页面是"HTML + assets/"两份东西，不是单文件**。图表库 ECharts 已随仓库分发到
+   `money/assets/`，渲染时拷到 `output/pages/assets/`，**完全离线可用**。
+   代价是单独把 HTML 发给别人会丢图 —— 要单文件分发时，再把 JS 内联进 HTML。
 3. **`ledger.csv` 是重建件**。原取证目录被整体 gitignore 且本地已丢失，
    当前数值来自配置与文档回溯，逐只明细缺失。详见 `data/evidence/README.md`。
 4. **v0.1 手动运行**。调度宿主（launchd / openclaw）尚未统一，暂不接定时任务；

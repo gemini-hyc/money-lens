@@ -18,6 +18,8 @@
 import argparse
 import json
 import re
+import shutil
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -25,6 +27,11 @@ import pandas as pd
 from config import Config
 from config.pools import POOLS, VERSION, disclosure_text
 from money.signals import read_panel, apply_split_restore, SHARE_DIR
+
+# 页面用的第三方静态资源，随仓库分发（Apache-2.0，版本见 assets/README.md）。
+# 走本地而不是 CDN：离线打开、内网、投稿编辑器里都能出图。
+ASSETS_SRC = Path(__file__).resolve().parent / "assets"
+ASSET_FILES = ("echarts.min.js",)
 
 _CFG = Config.instance()
 IDX_DIR = _CFG.index_daily_dir
@@ -702,7 +709,7 @@ def build_html(s, state, charts):
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>大资金承接观察 · {s['last'].date()}</title>
-<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
+<script src="assets/echarts.min.js"></script>
 <style>
 :root{{--bg:#f4f6f9;--card:#fff;--card-2:#f8fafc;--text:#141a21;--text-2:#5a6572;
 --text-3:#8b95a3;--line:#e4e8ee;--up:#d81e06;--down:#0a9b52;--accent:#1f6feb;
@@ -1040,6 +1047,23 @@ window.addEventListener('resize', function () {{
     return html
 
 
+def _ensure_assets(out_dir: Path) -> Path:
+    """把页面依赖的静态资源拷到产物目录（assets/），返回该目录。
+
+    缺资源直接报错：页面缺 JS 会"打开有内容、图表全空"，比报错难查得多。
+    """
+    dst = out_dir / "assets"
+    dst.mkdir(parents=True, exist_ok=True)
+    for name in ASSET_FILES:
+        src = ASSETS_SRC / name
+        if not src.exists():
+            raise FileNotFoundError(f"缺少页面资源 {src}（应随仓库分发，不要退回 CDN）")
+        target = dst / name
+        if not target.exists() or target.stat().st_size != src.stat().st_size:
+            shutil.copyfile(src, target)
+    return dst
+
+
 def render(as_of=None, write_state=True):
     """生成产品页，返回 (页面路径, stats)。
 
@@ -1065,6 +1089,7 @@ def render(as_of=None, write_state=True):
 
     html = build_html(s, state, charts)
     OUT_DIR.mkdir(parents=True, exist_ok=True)
+    _ensure_assets(OUT_DIR)
     out = OUT_DIR / f"大资金承接观察-周报节选-{s['last'].strftime('%Y%m%d')}.html"
     out.write_text(html, encoding="utf-8")
 
