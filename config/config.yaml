@@ -1,0 +1,27 @@
+# 大资金承接观察 · 配置
+#   数据目录来自 ~/quant-data（上游同步），产物只写 output/。
+#   阈值/池成分不放这里 —— 池成分在 config/pools.py，那里是唯一来源。
+
+data:
+  # 上游共享数据根目录（Tushare 日频 + 基金份额/净值）
+  quant_data_dir: "~/quant-data"
+  share_subdir: "fund/share"          # 场内基金份额，T+1 21:30 落地
+  nav_subdir: "fund/nav"              # 单位净值，T+1 16:58 落地
+  index_daily_subdir: "index_daily"   # 指数日线，T 日收盘后落地
+
+output:
+  dir: "output"
+  pages_dir: "output/pages"           # 产品页（HTML，自包含与否见 page.py 说明）
+  ledger_csv: "output/big_money_daily.csv"   # 日频信号台账（派生，可重建）
+  state_file: "output/state/obs_state.json"  # 上一期对照（供"今日变化"分支）
+  health_dir: "output/health"         # 份额体检
+
+evidence:
+  # 汇金持仓取证台账：**入仓**的小文件（原始 PDF 不入仓）
+  ledger_csv: "data/evidence/ledger.csv"
+
+report:
+  # 主图与"市场回应"对照用的指数（CORE4 配沪深300）
+  main_index: "000300.SH"
+  # 主图橙线用哪个池（页面头版数字始终是 CORE4）
+  chart_pool: "CORE13"

@@ -1,0 +1,26 @@
+"""产品页冒烟 —— 用真实数据渲染一次，确认关键段落存在。
+
+只在有 ~/quant-data 的机器上跑（CI 自动跳过）。
+"""
+import pytest
+
+from money import page, signals
+
+pytestmark = pytest.mark.requires_data
+
+
+def test_page_renders_with_core_sections():
+    df = signals.build()
+    signals.write_ledger(df)
+
+    usable = df[df["gate_ok"].fillna(False).astype(bool)]
+    assert not usable.empty, "没有任何一天通过门禁，无法冒烟"
+    as_of = usable.index[-1].strftime("%Y-%m-%d")
+
+    out, s = page.render(as_of, write_state=False)
+    html = out.read_text(encoding="utf-8")
+
+    assert "大资金承接观察" in html
+    assert "echarts" in html
+    assert s["last"].strftime("%Y-%m-%d") <= as_of
+    assert out.stat().st_size > 20_000, "页面过小，可能渲染失败"
