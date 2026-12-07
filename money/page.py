@@ -171,27 +171,14 @@ def load_data():
     }
 
 
-def breadth_map(dates):
-    """逐日市场宽度（项目已有 analysis/breadth.py 单一来源）。取不到就返回空，不伪造。"""
-    out = {}
-    try:
-        from analysis.breadth import calc_breadth
-    except Exception:
-        return out
-    for d in dates:
-        try:
-            r = calc_breadth(d.strftime("%Y-%m-%d"), heavy=False)
-            if r.get("status") == "可用":
-                out[d] = r
-        except Exception:
-            continue
-    return out
-
-
 # ---------------------------------------------------------------- 统计
 
 def window(s, n):
-    """取最后 n 个有效交易日；指数收益以窗口前一日收盘为基数（否则漏掉窗口首日涨跌）。"""
+    """取最后 n 个有效交易日；指数收益以窗口前一日收盘为基数（否则漏掉窗口首日涨跌）。
+
+    2026-12-07：宽度字段（上涨占比/涨停家数等）已移除。它们依赖旧仓的
+    analysis/breadth.py，本仓不持有该口径；这里只用指数与资金两类本仓可自证的量。
+    """
     days = list(s["valid_days"][-n:])
     flow = s["df"].loc[days, "s1_amt_CORE4"].sum()
     share = s["df"].loc[days, "s1_share_CORE4"].sum()
@@ -199,23 +186,18 @@ def window(s, n):
     prev = [d for d in s["hs"].index if d < d0]
     base = prev[-1] if prev else None
     hs_chg = float(s["hs"][d1] / s["hs"][base] - 1) if base is not None else np.nan
-    br = [s["breadth"][d] for d in days if d in s["breadth"]]
     return {
         "days": days, "n": len(days), "d0": d0, "d1": d1,
         "flow": float(flow), "share": float(share), "hs_chg": hs_chg,
-        "up_pct": float(np.mean([b["up_pct"] for b in br])) if br else np.nan,
-        "median": float(np.mean([b["median_pct"] for b in br])) if br else np.nan,
-        "limit_up": int(sum(b["limit_up"] for b in br)) if br else None,
-        "limit_down": int(sum(b["limit_down"] for b in br)) if br else None,
-        "amt_ratio": float(np.mean([b["amt_ratio"] for b in br])) if br else np.nan,
-        "breadth_n": len(br),
+        "up_days": int((s["df"].loc[days, "s1_amt_CORE4"] > 0).sum()),
+        "dn_days": int((s["df"].loc[days, "s1_amt_CORE4"] < 0).sum()),
     }
 
 
-def build_stats(df, c4, c13, hs, breadth):
+def build_stats(df, c4, c13, hs):
     last = min(c4.index[-1], df.index[-1])
     df = df.loc[:last]
-    s = {"df": df, "c4": c4, "c13": c13, "hs": hs, "breadth": breadth,
+    s = {"df": df, "c4": c4, "c13": c13, "hs": hs,
          "last": last, "valid_days": list(df.index[df["gate_ok"]])}
 
     # 门禁失败日不能提供档位与连续性：这些读数回落到最近有效日，并显式标注
@@ -237,7 +219,7 @@ def build_stats(df, c4, c13, hs, breadth):
     s["w5"] = window(s, 5)
     s["w20"] = window(s, 20)
     s["prev5"] = window({"df": df.loc[:s["w5"]["d0"]].iloc[:-1],
-                         "hs": hs, "breadth": breadth,
+                         "hs": hs,
                          "valid_days": [d for d in s["valid_days"] if d < s["w5"]["d0"]]}, 5)
 
     # 当前连买/连卖段
@@ -467,45 +449,35 @@ def persistence_sentence(s):
 
 
 def sync_sentence(s):
-    """市场回应：资金做什么、市场怎么答。分支按实际数据走，不预设结论。
+    """市场回应：资金做什么、指数怎么答。分支按实际数据走，不预设结论。
 
-    2026-11-04 复核修正：原版仅凭"上涨占比回升"就断言"修复先从权重止跌开始"，
-    而同日沪深300 仍跌 1.00%、跌停家数 139→208、中位涨幅仍为负——单指标不足以
-    支撑该结论。现改为三指标联合判定，指标互相矛盾时直接写"分化，不足以判定"。
+    2026-12-07（拆分后改口径 A）：原先联合"上涨占比/涨停家数/中位涨幅"三项广度指标，
+    但那是旧仓 analysis/breadth.py 的口径，本仓不持有。若在新仓重写一份，会形成
+    两个仓库各养一套宽度口径——正是本项目最怕的漂移。因此这里只用**本仓可自证**的
+    两类量：CORE4 资金方向 + 沪深300 区间涨跌。判断从"广度是否修复"降级为
+    "指数是否响应"，这是明确的能力边界，不是省略。
+
+    历史约束仍在：单指标不足以支撑结论，所以只写方向组合，不写因果。
     """
-    w = s["w5"]
-    br, br_prev = w["up_pct"], s["prev5"]["up_pct"]
-    if pd.isna(br):
-        return "市场回应：宽度数据不可用（analysis/breadth.py 未返回可用日期），本节不做判断。"
-    d_br = br - br_prev if pd.notna(br_prev) else np.nan
-    d_ld = ((w["limit_down"] or 0) - (s["prev5"]["limit_down"] or 0)
-            if w["limit_down"] is not None and s["prev5"]["limit_down"] is not None else np.nan)
-    improved = pd.notna(d_br) and d_br > 2
-    worsened = pd.notna(d_br) and d_br < -2
-    ld_ok = pd.notna(d_ld) and d_ld <= 0          # 跌停未增加
-    med_ok = pd.notna(w["median"]) and w["median"] >= 0
-    if w["flow"] > 0 and w["hs_chg"] < 0:
-        if improved and ld_ok and med_ok:
-            msg = "承接仍在、指数未涨，但多数个股上涨、跌停未增加——修复迹象可能先出现在非权重方向。"
-        elif improved:
-            msg = (f"承接仍在、指数下跌；上涨占比虽回升，但跌停家数变化 {d_ld:+.0f} 家、"
-                   f"中位涨幅仍为 {w['median']:+.2f}%，广度指标互相分化，尚不足以判定修复。")
-        elif worsened:
-            msg = "承接仍在，指数与广度同时走弱——资金在接，市场压力尚未缓解。"
-        else:
-            msg = "承接仍在，指数与广度均未明显改善，属于典型的逆势买入。"
-    elif w["flow"] > 0 and w["hs_chg"] > 0:
-        msg = "资金与市场同向，需观察承接是否只在指数上体现、而广度未跟随。"
-    elif w["flow"] < 0 and w["hs_chg"] > 0:
-        msg = "指数上涨而资金净流出（涨中流出）；这里只记录方向组合，原因不推断。"
-    elif w["flow"] < 0 and w["hs_chg"] < 0:
-        msg = "资金流出与指数下跌同向（跌中流出），属顺势方向组合，不是逆势承接。"
+    w, p = s["w5"], s["prev5"]
+    flow, hs = w["flow"], w["hs_chg"]
+    if pd.isna(hs):
+        return "市场回应：指数数据不可用，本节不做判断。"
+
+    prev_txt = f"，前 5 日 {pct(p['hs_chg'])}" if pd.notna(p.get("hs_chg")) else ""
+    head = f"市场回应：近 5 日 CORE4 净额 {flow:+,.0f} 亿元、沪深300 {pct(hs)}{prev_txt}。"
+
+    if flow > 0 and hs < 0:
+        msg = "资金与指数反向（逆势申购）——只记录方向组合，不推断原因。"
+    elif flow > 0 and hs > 0:
+        msg = "资金与指数同向向上；承接与指数回升同时出现，无法区分先后。"
+    elif flow < 0 and hs > 0:
+        msg = "指数上涨而资金净流出（涨中流出）——只记录方向组合，不推断原因。"
+    elif flow < 0 and hs < 0:
+        msg = "资金流出与指数下跌同向（跌中流出），不构成逆势承接。"
     else:
-        msg = "资金与指数均无明确方向，暂不作配对判断。"
-    return (f"市场回应：上涨家数占比均值 {br:.0f}%（前 5 日 {br_prev:.0f}%），"
-            f"个股涨幅中位数 {w['median']:+.1f}%，5 日合计涨停 {w['limit_up']} 家 / 跌停 {w['limit_down']} 家。"
-            f"配对判断：{msg}" if pd.notna(br_prev) else
-            f"市场回应：上涨家数占比均值 {br:.0f}%，个股涨幅中位数 {w['median']:+.1f}%。配对判断：{msg}")
+        msg = "资金方向接近零，本期不作配对判断。"
+    return head + msg
 
 
 def change_sentence(s, state):
@@ -677,18 +649,13 @@ def build_html(s, state, charts):
 
     br_rows = [
         ("沪深300 区间涨跌", cell(w5["hs_chg"], p5["hs_chg"], lambda v, signed=False: pct(v) if pd.notna(v) else "—")),
-        ("上涨家数占比（均值）", cell(w5["up_pct"], p5["up_pct"], lambda v, signed=False: f"{v:.0f}%" if pd.notna(v) else "—")),
-        ("个股涨幅中位数（均值）", cell(w5["median"], p5["median"], lambda v, signed=False: f"{v:+.2f}%" if pd.notna(v) else "—")),
-        ("涨停家数（合计）", cell(w5["limit_up"], p5["limit_up"], lambda v, signed=False: f"{v:.0f}" if v is not None else "—")),
-        ("跌停家数（合计）", cell(w5["limit_down"], p5["limit_down"], lambda v, signed=False: f"{v:.0f}" if v is not None else "—", invert=True)),
-        ("涨跌成交额比（均值）", cell(w5["amt_ratio"], p5["amt_ratio"], lambda v, signed=False: f"{v:.2f}" if pd.notna(v) else "—")),
+        ("CORE4 净申赎（亿元）", cell(w5["flow"], p5["flow"], lambda v, signed=False: f"{v:+,.0f}" if pd.notna(v) else "—")),
+        ("净申购日数（日）", cell(w5["up_days"], p5["up_days"], lambda v, signed=False: f"{v:.0f}" if v is not None else "—")),
     ]
     br_html = "\n".join(
         f'<tr><td class="g">{k}</td>{v}</tr>' for k, v in br_rows)
 
     fals = "".join(f"<li>{x}</li>" for x in falsifiers(s))
-    _cov_note = ("（不足 " + str(w5["n"]) + " 日，均值与前值不完全可比）"
-                 if w5["breadth_n"] < w5["n"] else "")
     gate_note = ("" if s["gate_ok"] else
                  '<p class="warn">当日门禁未通过（观察池覆盖 %d/18），本节流量字段为空，仅作状态记录。</p>' % s["coverage"])
 
@@ -875,8 +842,9 @@ details p{{margin:8px 0 0;line-height:1.8}}
 {br_html}
   </tbody>
 </table>
-<p class="cap">「变化」为两窗口之差；涨跌幅与占比的单位为百分点。
-宽度指标基于 {w5['breadth_n']}/{w5['n']} 个交易日{_cov_note}。</p>
+<p class="cap">「变化」为两窗口之差；涨跌幅单位为百分点，资金为亿元。
+本表只用两类可自证的量：指数（沪深300）与 CORE4 资金。不含涨跌家数等广度指标 ——
+那套口径留在 market-lens，本仓不复制，避免两边漂移。</p>
 <p class="cap">{sync_sentence(s)}</p>
 
 <h2 class="sec">五、下次验证</h2>
@@ -1082,11 +1050,7 @@ def render(as_of=None, write_state=True):
         t = pd.Timestamp(as_of)
         df, c4, c13, hs = df.loc[:t], c4.loc[:t], c13.loc[:t], hs.loc[:t]
 
-    last = min(c4.index[-1], df.index[-1])
-    need = [d for d in df.index if d <= last][-12:]
-    breadth = breadth_map(need)
-
-    s = build_stats(df, c4, c13, hs, breadth)
+    s = build_stats(df, c4, c13, hs)
     charts = build_charts(s, sh, closes)
     state = None
     if STATE.exists():
@@ -1127,8 +1091,7 @@ def main():
     print(f"输出：{out}")
     print(f"最新日 {s['last'].date()}｜档位(CORE4) {s['level']}｜近5日 {s['w5']['flow']:+,.0f} 亿元"
           f"｜近20日 {s['w20']['flow']:+,.0f} 亿元｜连续{s['seg_dir']} "
-          f"{s['run_up'] if s['seg_dir'] == '申购' else s['run_dn']} 日"
-          f"｜宽度日数 {s['w5']['breadth_n']}")
+          f"{s['run_up'] if s['seg_dir'] == '申购' else s['run_dn']} 日")
 
 
 if __name__ == "__main__":
