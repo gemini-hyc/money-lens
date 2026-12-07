@@ -34,6 +34,8 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="大资金观察 · 每日重算与出页")
     ap.add_argument("--date", default=None, help="历史回放截面 YYYY-MM-DD")
     ap.add_argument("--no-page", action="store_true", help="只重算台账，不出页面")
+    ap.add_argument("--inline", action="store_true",
+                    help="页面把 ECharts 内联成单文件（约 1.1MB，便于发给别人）")
     args = ap.parse_args()
 
     df = signals.build()
@@ -66,7 +68,11 @@ def main() -> int:
         print(f"WARN：最后一天 {share_last.date()} 未通过门禁，页面按 {as_of.date()} 出")
 
     if not args.no_page:
-        out, s = page_mod.render(as_of.strftime("%Y-%m-%d"), write_state=(not args.date))
+        out, s = page_mod.render(
+            as_of.strftime("%Y-%m-%d"),
+            write_state=(not args.date),
+            inline_assets=args.inline,
+        )
         r = s["df"].loc[as_of]
         print(f"页面：{out}")
         print(

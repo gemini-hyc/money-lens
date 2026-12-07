@@ -17,6 +17,7 @@
 """
 import argparse
 import json
+import logging
 import re
 import shutil
 from pathlib import Path
@@ -27,6 +28,8 @@ import pandas as pd
 from config import Config
 from config.pools import POOLS, VERSION, disclosure_text
 from money.signals import read_panel, apply_split_restore, SHARE_DIR
+
+logger = logging.getLogger("money.page")
 
 # 页面用的第三方静态资源，随仓库分发（Apache-2.0，版本见 assets/README.md）。
 # 走本地而不是 CDN：离线打开、内网、投稿编辑器里都能出图。
@@ -64,7 +67,10 @@ def hold_floor():
     if not LEDGER.exists():
         return None
     try:
-        d = pd.read_csv(LEDGER, encoding="utf-8-sig")
+        # 代码列必须按字符串读：台账里是纯数字代码 + 一行「合计(7只)」，
+        # 交给 pandas 推断会把整列判成 float，合计行变成 NaN，于是本函数静默返回 None
+        # （2026-12-07 实测踩到：页面因此少了一整段，而没有任何报错）。
+        d = pd.read_csv(LEDGER, encoding="utf-8-sig", dtype={"代码": str})
         tot = d[d["代码"].astype(str).str.startswith("合计")]
         if tot.empty:
             return None
@@ -85,8 +91,10 @@ def hold_floor():
                 "share": h1 / h0,
                 "period": "2026 上半年",
                 "range": "2026-01-01～06-30",
-                "asof": FLOOR_DISCLOSED.strftime("%Y-%m-%d")}
-    except Exception:
+                "asof": FLOOR_DISCLOSED.strftime("%Y-%m-%d"),
+                "source": str(r.get("来源", "") or "")}
+    except Exception as e:  # noqa: BLE001 —— 降级，但必须留痕
+        logger.warning("证据台账不可读，减持下界不展示: %s", e)
         return None
 
 # 主图与结构层图墙的指数代码 → 本地日线文件名
@@ -578,7 +586,9 @@ def build_html(s, state, charts):
             f'（按 2025 年末基线 {_hf["h0"]:,.0f} 亿份计，减少幅度不低于 {_hf["share"]:.1%}）；'
             f'口径为 {_hf["range"]} 累计、以各基金定期报告披露的基金总份额（含场外）为基数，'
             f'数据来自 {_hf["asof"]} 前披露的定期报告。'
-            f'这是<b>「{len(_hf["codes"])} 只样本 × 汇金系身份」的下界</b>，与本节 CORE4（四只沪深300）的全池份额流量'
+            + ("<b>数值来源：配置与文档回溯重建，原始 PDF 已缺失。</b>"
+               if "回溯" in str(_hf.get("source", "")) else "")
+            + f'这是<b>「{len(_hf["codes"])} 只样本 × 汇金系身份」的下界</b>，与本节 CORE4（四只沪深300）的全池份额流量'
             f'既不同样本、也不同身份，<b>两者不可相除、不可对读</b>；'
             f'下界也不等于实际减持，不含转托管、换基等不可观测变动。')
     elif _hf:
@@ -594,7 +604,7 @@ def build_html(s, state, charts):
     if s["last"] >= DISCLOSURE_ASOF:
         disc_note = ('2025 年报「单一投资者持有 20% 以上」条款，汇金投资＋汇金资管合计。'
                      '其中 CORE4／510050／159915／588080 取 '
-                     '<code>analysis/holder_ledger_20261102/ledger.csv</code>（已核原文）；'
+                     '<code>data/evidence/ledger.csv</code>（原始 PDF 缺失，数值由配置与文档回溯，已入仓）；'
                      '510180／510500／512500／159922／512100／159845 台账未收录，取年报前十名持有人口径（可能含单主体列示），'
                      '<b>两种来源不可直接比较，也不构成该组份额变化的归因依据</b>。')
         anchor_src = ('2025 年报「单一投资者持有 20% 以上」表，汇金投资＋汇金资管合计，两个点为该表期初/期末。'
@@ -1064,7 +1074,18 @@ def _ensure_assets(out_dir: Path) -> Path:
     return dst
 
 
-def render(as_of=None, write_state=True):
+def _inline_echarts(html: str) -> str:
+    """把 ECharts 内联进 HTML，产出真正单文件（约 1.1MB）。"""
+    src = ASSETS_SRC / ASSET_FILES[0]
+    if not src.exists():
+        raise FileNotFoundError(f"缺少页面资源 {src}（应随仓库分发，不要退回 CDN）")
+    tag = f'<script src="assets/{ASSET_FILES[0]}"></script>'
+    if tag not in html:
+        raise RuntimeError("页面模板里找不到本地资源引用，内联失败")
+    return html.replace(tag, "<script>" + src.read_text(encoding="utf-8") + "</script>")
+
+
+def render(as_of=None, write_state=True, inline_assets=False):
     """生成产品页，返回 (页面路径, stats)。
 
     只读上游数据与台账，只写 output/。供 scripts/daily.py 与命令行共用。
@@ -1089,7 +1110,10 @@ def render(as_of=None, write_state=True):
 
     html = build_html(s, state, charts)
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    _ensure_assets(OUT_DIR)
+    if inline_assets:
+        html = _inline_echarts(html)
+    else:
+        _ensure_assets(OUT_DIR)
     out = OUT_DIR / f"大资金承接观察-周报节选-{s['last'].strftime('%Y%m%d')}.html"
     out.write_text(html, encoding="utf-8")
 
@@ -1110,9 +1134,13 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--date", help="指定最新日（默认取信号表最后一行）")
     ap.add_argument("--no-state", action="store_true", help="不写状态文件（调试用）")
+    ap.add_argument("--inline-assets", action="store_true",
+                    help="把 ECharts 内联进 HTML，产出单文件（约 1.1MB，便于发给别人）")
     args = ap.parse_args()
 
-    out, s = render(args.date, write_state=(not args.no_state and not args.date))
+    out, s = render(args.date,
+                    write_state=(not args.no_state and not args.date),
+                    inline_assets=args.inline_assets)
     print(f"输出：{out}")
     print(f"最新日 {s['last'].date()}｜档位(CORE4) {s['level']}｜近5日 {s['w5']['flow']:+,.0f} 亿元"
           f"｜近20日 {s['w20']['flow']:+,.0f} 亿元｜连续{s['seg_dir']} "
