@@ -8,12 +8,21 @@ on:
 
 jobs:
   test:
-    name: 测试与静态检查
-    runs-on: ubuntu-latest
+    name: 测试与静态检查 (${{ matrix.python-version }})
+    # ubuntu-latest 已切到 26.04，其 python-versions 清单里没有 3.9，
+    # setup-python 会在装依赖之前就失败（2026-12-07 首次推送实测）。
+    # 3.9 因此固定跑 22.04；3.11/3.13 用 latest。
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.9", "3.11", "3.13"]
+        include:
+          - python-version: "3.9"
+            os: ubuntu-22.04
+          - python-version: "3.11"
+            os: ubuntu-latest
+          - python-version: "3.13"
+            os: ubuntu-latest
 
     steps:
       - uses: actions/checkout@v4
