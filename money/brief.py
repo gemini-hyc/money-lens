@@ -20,6 +20,13 @@ def _close() -> pd.Series:
                      index=pd.to_datetime(d["trade_date"].astype(str))).sort_index()
 
 
+def _split_codes(row) -> list[str]:
+    v = row.get("split_suspect")
+    if pd.isna(v) or not str(v).strip():
+        return []
+    return [x for x in str(v).split("|") if x]
+
+
 def _pool_tag(code: str) -> str:
     if code in CORE4:
         return "CORE4"
@@ -60,6 +67,17 @@ def render(df: pd.DataFrame, as_of, lag: int = 0, note: str = "",
 
     head = (f"大资金承接观察 {last.date()}（T-1，落后 {lag} 日，覆盖 {int(r.get('coverage', 0))}/18"
             + (f"；{note}" if note else "") + "）")
+    latest_day = view.index[-1]
+    split = _split_codes(view.loc[latest_day])
+    warning = ""
+    if split:
+        core = [c for c in split if c in CORE4]
+        if core:
+            warning = (f"⚠️ 未登记折算：{'、'.join(core)}（CORE4）。"
+                       f"该段流量已停出；本 brief 指标按最近有效日 {last.date()} 出。")
+        else:
+            warning = (f"⚠️ 未登记折算：{'、'.join(split)}（观察池）。"
+                       f"该只已从对应池剔除，CORE4 指标不受影响，待核验。")
     latest = (f"最新单日 CORE4 {_amt(r.get('s1_amt_CORE4'))} 亿元"
               f"（分位 {'%.0f' % pct if pd.notna(pct) else '—'}，{level}）"
               f"｜份额 {_amt(r.get('s1_share_CORE4'))} 亿份")
@@ -86,7 +104,8 @@ def render(df: pd.DataFrame, as_of, lag: int = 0, note: str = "",
     else:
         fals = f"上周证伪：{weekly_state.get('summary', '已接入')}"
 
-    lines = [head, latest, rhythm, f"当日金额前三：{top_txt}", mkt, fals]
+    lines = [head] + ([warning] if warning else []) + [
+        latest, rhythm, f"当日金额前三：{top_txt}", mkt, fals]
     if pd.notna(pct) and (pct >= 90 or pct <= 10):
         lines.append("强信号：`make daily ARGS=--page` 生成完整页")
     elif bool(r.get("alerts_valid")):

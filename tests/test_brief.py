@@ -90,3 +90,29 @@ def test_brief_market_line_uses_daily_index_move(monkeypatch):
     out = brief.render(df, df.index[-1], lag=1)
     assert "当日沪深300 +5.26%" in out
     assert "+11.11%" not in out
+
+
+def test_brief_warns_unregistered_core4_split_even_if_gate_falls_back(monkeypatch):
+    df = _frame()
+    df["split_suspect"] = ""
+    df.loc[df.index[-1], "split_suspect"] = "510300.SH"
+    df.loc[df.index[-1], "gate_ok"] = False
+    hs = pd.Series(np.linspace(3000, 3200, len(df)), index=df.index)
+    monkeypatch.setattr(brief, "_close", lambda: hs)
+
+    out = brief.render(df, df.index[-1], lag=1)
+    assert "未登记折算：510300.SH（CORE4）" in out
+    assert "最近有效日" in out
+    assert "nan" not in out.lower()
+
+
+def test_brief_warns_observation_pool_split(monkeypatch):
+    df = _frame()
+    df["split_suspect"] = ""
+    df.loc[df.index[-1], "split_suspect"] = "510050.SH"
+    hs = pd.Series(np.linspace(3000, 3200, len(df)), index=df.index)
+    monkeypatch.setattr(brief, "_close", lambda: hs)
+
+    out = brief.render(df, df.index[-1], lag=1)
+    assert "未登记折算：510050.SH（观察池）" in out
+    assert "CORE4 指标不受影响" in out

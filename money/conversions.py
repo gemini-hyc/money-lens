@@ -144,7 +144,9 @@ def validate_split_events(events, pool_codes) -> list[str]:
         try:
             share = pd.Timestamp(ev.get("share_jump_date"))
             nav = pd.Timestamp(ev.get("nav_adjust_date") or ev.get("share_jump_date"))
-            if nav > share:
+            if pd.isna(share) or pd.isna(nav):
+                issues.append(f"#{i} {code}: 日期缺失")
+            elif nav > share:
                 issues.append(f"#{i} {code}: nav_adjust_date 晚于 share_jump_date")
         except Exception:
             issues.append(f"#{i} {code}: 日期不可解析")

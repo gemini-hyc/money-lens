@@ -18,6 +18,7 @@ fund_type 非空比例 / status，并标记已知拆分日与残缺日。
 """
 import argparse
 import sys
+from collections import defaultdict
 from pathlib import Path
 
 import pandas as pd
@@ -99,12 +100,18 @@ def main():
                                load_benchmarks(codes, IDX_DIR))
     rep["split_code"] = ""
     rep["split_registered"] = False
+    codes_by_day = defaultdict(set)
+    registered_by_day = defaultdict(lambda: True)
     for c in cands:
         mask = (rep.index >= c.bridge_start) & (rep.index <= c.bridge_end)
-        rep.loc[mask, "split_code"] = c.code
-        rep.loc[mask, "split_registered"] = c.registered
-        if not c.registered:
-            rep.loc[mask & rep["status"].isin(["OK", "WARN"]), "status"] = "SPLIT?"
+        for d in rep.index[mask]:
+            codes_by_day[d].add(c.code)
+            registered_by_day[d] = registered_by_day[d] and c.registered
+    for d, codes in codes_by_day.items():
+        rep.at[d, "split_code"] = "|".join(sorted(codes))
+        rep.at[d, "split_registered"] = registered_by_day[d]
+        if not registered_by_day[d] and rep.at[d, "status"] in ("OK", "WARN"):
+            rep.at[d, "status"] = "SPLIT?"
 
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     asof = rep.index.max().strftime("%Y%m%d")

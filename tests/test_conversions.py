@@ -127,3 +127,10 @@ def test_unregistered_core13_only_stops_core13(monkeypatch):
     assert pd.notna(row["s1_amt_CORE4"])
     assert pd.isna(row["s1_amt_CORE13"])
     assert "510050.SH" in str(row["split_suspect"])
+
+
+def test_validate_split_events_rejects_missing_date():
+    ev = [{"code": "510300.SH", "share_jump_date": None,
+           "factor_fd_share": 0.5, "source": "公告"}]
+    issues = validate_split_events(ev, {"510300.SH"})
+    assert any("日期缺失" in x for x in issues)

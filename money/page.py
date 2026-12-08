@@ -235,7 +235,7 @@ def window(s, n):
     }
 
 
-def build_stats(df, c4, c13, hs):
+def build_stats(df, c4, c13, hs, kind="周报"):
     last = min(c4.index[-1], df.index[-1])
     df = df.loc[:last]
     s = {"df": df, "c4": c4, "c13": c13, "hs": hs,
@@ -250,10 +250,6 @@ def build_stats(df, c4, c13, hs):
     s["hs_now"] = float(hs[last])
     s["gate_ok"] = bool(r["gate_ok"])
     s["coverage"] = int(r["coverage"])
-    # 取最新日而非 last_valid：CORE4 命中折算时最新日 gate_ok=False，
-    # 若取 last_valid 会把警告吞掉。
-    _sp_raw = df.loc[s["last"]].get("split_suspect")
-    s["split_suspect"] = "" if pd.isna(_sp_raw) else str(_sp_raw)
 
     # 同池字段（CORE4）
     s["level"] = r["level_CORE4"]
@@ -281,6 +277,18 @@ def build_stats(df, c4, c13, hs):
 
     s["w5"] = window(s, 5)
     s["w20"] = window(s, 20)
+
+    # 折算告警：日报看最新日；周报看整个报告周（周一至周五），避免周中命中、
+    # 周五恢复后把警告吞掉。
+    _sub = (df.loc[s["w5"]["d0"]:s["last"]] if kind == "周报" else df.loc[[s["last"]]])
+    _entries = []
+    for _d, _row in _sub.iterrows():
+        _v = _row.get("split_suspect")
+        if pd.notna(_v) and str(_v).strip():
+            _entries += [(_d, c) for c in str(_v).split("|") if c]
+    s["split_suspect"] = "|".join(sorted({c for _, c in _entries}))
+    s["split_suspect_detail"] = "；".join(
+        f"{d.strftime('%m-%d')} {c}" for d, c in _entries)
     s["prev5"] = window({"df": df.loc[:s["w5"]["d0"]].iloc[:-1],
                          "hs": hs,
                          "valid_days": [d for d in s["valid_days"] if d < s["w5"]["d0"]]}, 5)
@@ -826,10 +834,11 @@ def build_html(s, state, charts, kind="周报"):
         _core = any(c in POOLS["CORE4"] for c in _sp)
         _cls = "warn" if _core else "cap"
         _style = "" if _core else ' style="color:#b45309"'
+        _detail = s.get("split_suspect_detail") or "、".join(_sp)
         _txt = ("检测到未登记折算：%s。相关流量在桥接区间整段停出，补 SPLIT_EVENTS 后重跑。"
-                % "、".join(_sp)) if _core else (
+                % _detail) if _core else (
                 "检测到未登记折算：%s。该只已从观察池剔除，CORE4 不受影响，待核验。"
-                % "、".join(_sp))
+                % _detail)
         gate_note += f'<p class="{_cls}"{_style}>{_txt}</p>'
 
     # 结构层图墙：卡片与"峰值→最新"回落全部由数据生成，不手写数字
@@ -1295,7 +1304,7 @@ def render(as_of=None, write_state=True, inline_assets=False, kind="周报"):
         t = pd.Timestamp(as_of)
         df, c4, c13, hs = df.loc[:t], c4.loc[:t], c13.loc[:t], hs.loc[:t]
 
-    s = build_stats(df, c4, c13, hs)
+    s = build_stats(df, c4, c13, hs, kind=kind)
     charts = build_charts(s, sh, closes)
     state = None
     if STATE.exists():
