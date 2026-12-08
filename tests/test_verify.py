@@ -109,5 +109,5 @@ def test_seg_end_ignores_future_segment_in_replay():
     # as_of 之后（idx[8]）才起新段；回放到 idx[6] 不应看到
     df.loc[idx[8]:, "run_up_amt"] = 1
     df.loc[idx[8]:, "run_len_amt"] = 1
-    rows = verify.evaluate_falsifiers(df.loc[:idx[6]], state, idx[6])
+    rows = verify.evaluate_falsifiers(df, state, idx[6])
     assert rows[3]["status"] == "holding"

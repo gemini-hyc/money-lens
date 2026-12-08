@@ -58,6 +58,7 @@ check: check-deps lint typecheck test
 check-deps:
 	@$(RUN_PY) -m ruff --version >/dev/null 2>&1 || { echo "缺少 ruff，请先 make install-dev"; exit 1; }
 	@$(RUN_PY) -m mypy --version >/dev/null 2>&1 || { echo "缺少 mypy，请先 make install-dev"; exit 1; }
+	@$(RUN_PY) -m pytest --version >/dev/null 2>&1 || { echo "缺少 pytest，请先 make install-dev"; exit 1; }
 
 daily:
 	$(RUN_PY) scripts/daily.py $(ARGS)
