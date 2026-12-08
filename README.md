@@ -38,6 +38,62 @@ make check        # ruff + mypy + pytest
 数据默认读 `~/quant-data`，可用 `config/config.yaml` 的 `data.quant_data_dir` 或
 环境变量 `QUANT_DATA` 覆盖（路径写死在代码里是被禁止的）。
 
+`Makefile` 会自动选用 `.venv/bin/python`；没有 `.venv` 时退回系统 `python3`
+（`make help` 最后一行会打印当前用的是哪个）。
+
+## 日常使用
+
+### 每天一次
+
+```bash
+cd ~/quant/money-lens && make daily
+```
+
+输出三样东西：台账 `output/big_money_daily.csv`、页面
+`output/pages/大资金承接观察-周报节选-YYYYMMDD.html`、屏幕上 5 行摘要。
+
+打开页面（`file://` 直接双击即可，图表已本地化，不需要联网）：
+
+```bash
+open output/pages/大资金承接观察-周报节选-$(date +%Y%m%d).html
+```
+
+### 常见场景
+
+| 想做什么 | 命令 |
+|---|---|
+| 每天看一眼 | `make daily` |
+| 发给别人 / 投稿 | `make daily ARGS=--inline`（单文件 1.1MB，图表内嵌） |
+| 回看某一天 | `make daily ARGS='--date 2026-11-03'`（不写状态文件） |
+| 只更新数据不生成页面 | `make daily ARGS=--no-page` |
+| 看某一天的文字版报告块 | `python -m money.signals --date 2026-12-04` |
+| 份额数据体检 | `python -m money.health --tail 30` / `--bad`（`WARN` 是常态：fund_type 覆盖 50–90%，不影响流量；只有 `BAD`/`MISS` 要处理） |
+| 怀疑信号算错 | `make selftest`（7 项，必须全 PASS） |
+
+### 页面怎么读（六段，按顺序）
+
+1. **顶部结论段 + 主图**：结论段给"近 5 日净额 / 档位 / 指数对照"；主图是中证全指 × CORE13 份额 × 红利对照，看钱进钱出的形状
+2. **节奏层**：近 5 / 20 日净额、档位分位、连续性 —— "多强、多久"
+3. **结构层**：分组卡片 + 两年轨迹 —— "钱落在哪个指数"
+4. **市场回应**：沪深300 区间涨跌 vs CORE4 资金方向 —— "市场有没有接住"
+5. **下次验证**：上期判断是否兑现 + 本期证伪条件
+6. **参照与边界**：年内高低点、披露锚点、减持下界、失效条件
+
+### 出问题怎么判断
+
+| 屏幕上的提示 | 含义 | 怎么办 |
+|---|---|---|
+| `ERROR：数据未就绪` | 份额落后 ≥2 个交易日，疑似同步中断 | 查 `~/quant-data/fund/share` 最新日期与同步日志，不要拿旧数据出页 |
+| `份额落后 1 个交易日` | 正常 T+1 时点差 | 21:30 份额同步后再跑一次 |
+| `WARN：最后一天未通过门禁` | 当日池内成员缺失，流量不出数 | 页面仍可按上一有效日出，缺哪只会在台账 `missing` 列标出 |
+| `ERROR：没有任何一天通过门禁` | 源数据整体异常 | 先跑 `money.health --bad` 看是哪几天坏 |
+| 页面图表空白 | 没带 `assets/echarts.min.js` | 用 `--inline` 出单文件，或连同 `assets/` 一起拷 |
+
+### 一句话红线
+
+页面上的"亿元"是**份额变化 × 前一日净值**，不是真实现金流；"减持下界"是**下界**，
+不是实际减持。写结论前先看 [`docs/口径红线.md`](docs/口径红线.md)。
+
 ## 目录
 
 ```

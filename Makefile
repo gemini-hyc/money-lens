@@ -3,6 +3,16 @@ PYTHON ?= python3
 VENV   ?= .venv
 ARGS   ?=
 
+# 有 .venv 就用它，否则退回系统 python3。
+# 这样 `make venv && make install-dev` 之后直接 `make daily` 就生效，
+# 不用每次手写 PYTHON=.venv/bin/python（新机器最常见的卡点）。
+VENV_PY := $(wildcard $(VENV)/bin/python)
+ifeq ($(VENV_PY),)
+RUN_PY  := $(PYTHON)
+else
+RUN_PY  := $(VENV_PY)
+endif
+
 .PHONY: help venv install install-dev test lint fmt typecheck check daily daily-no-page selftest
 
 help:
@@ -13,36 +23,40 @@ help:
 	@echo "make typecheck    mypy 检查"
 	@echo "make check        lint + typecheck + test"
 	@echo "make daily        重算台账 + 生成产品页 + 打印摘要"
+	@echo "make daily ARGS=--inline   页面内联成单文件（约 1.1MB）"
+	@echo "make daily ARGS='--date 2026-11-03'  历史回放"
 	@echo "make selftest     信号层 7 项自检"
+	@echo ""
+	@echo "当前解释器: $(RUN_PY)"
 
 venv:
 	$(PYTHON) -m venv $(VENV)
 
 install:
-	pip install -r requirements.txt
+	$(RUN_PY) -m pip install -r requirements.txt
 
 install-dev:
-	pip install -r requirements-dev.txt
+	$(RUN_PY) -m pip install -r requirements-dev.txt
 
 test:
-	$(PYTHON) -m pytest
+	$(RUN_PY) -m pytest
 
 lint:
-	ruff check .
+	$(RUN_PY) -m ruff check .
 
 fmt:
-	ruff format .
+	$(RUN_PY) -m ruff format .
 
 typecheck:
-	mypy .
+	$(RUN_PY) -m mypy .
 
 check: lint typecheck test
 
 daily:
-	$(PYTHON) scripts/daily.py $(ARGS)
+	$(RUN_PY) scripts/daily.py $(ARGS)
 
 daily-no-page:
-	$(PYTHON) scripts/daily.py --no-page
+	$(RUN_PY) scripts/daily.py --no-page
 
 selftest:
-	$(PYTHON) -m money.signals --selftest
+	$(RUN_PY) -m money.signals --selftest
