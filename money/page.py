@@ -237,7 +237,8 @@ def window(s, n):
     }
 
 
-def build_stats(df, c4, c13, hs, kind="周报", replay=False, health_summary=None):
+def build_stats(df, c4, c13, hs, kind="周报", replay=False, health_summary=None,
+                week_days=None):
     last = min(c4.index[-1], df.index[-1])
     df = df.loc[:last]
     s = {"df": df, "c4": c4, "c13": c13, "hs": hs,
@@ -305,8 +306,19 @@ def build_stats(df, c4, c13, hs, kind="周报", replay=False, health_summary=Non
         "level": r["level_CORE4"],
     }
 
-    s["w5"] = window(s, 5)
+    _win = int(week_days or 5) if kind == "周报" else 5
+    s["win_days"] = max(1, _win)
+    s["win_label"] = "近 5 日" if s["win_days"] == 5 else f"近 {s['win_days']} 日"
+    s["w5"] = window(s, s["win_days"])
     s["w20"] = window(s, 20)
+    _conf = 0
+    for _d in s["w5"]["days"]:
+        _a = df.at[_d, "s1_amt_CORE4"]
+        _sh = df.at[_d, "s1_share_CORE4"]
+        if (pd.notna(_a) and pd.notna(_sh) and abs(_a) >= 1
+                and np.sign(_a) != 0 and np.sign(_sh) != 0 and np.sign(_a) != np.sign(_sh)):
+            _conf += 1
+    s["basis_conflict"] = _conf
 
     # 折算告警：日报看最新日；周报看整个报告周（周一至周五），避免周中命中、
     # 周五恢复后把警告吞掉。
@@ -606,9 +618,11 @@ def week_sentence(s):
     """周报口径：本周合计 + 周内最大单日（日期）+ 收官日读数，避免只写周五（C0.1）。"""
     w, d1 = s["w5"], s["d1"]
     period = f"{_md(w['d0'])}—{_md(w['d1'])}"
-    label = "本周" if w["d1"].weekday() == 4 else "近 5 个交易日"
+    label = "本周"
     if pd.isna(w["flow"]):
         return f"{label}（{period}）CORE4 金额不可用；" + "市场回应暂不判断。"
+    if w["n"] != 5:
+        period += f"，{w['n']} 个交易日"
     total = f"{label}（{period}）CORE4 合计 {_amt(w['flow'])} 亿元"
     wtxt = "周内" if label == "本周" else "区间内"
     if pd.notna(w["amt_max"]) and w["amt_max_day"] is not None:
@@ -898,6 +912,10 @@ def build_html(s, state, charts, kind="周报", verify_rows=None):
                 "检测到未登记折算：%s。该只已从观察池剔除，CORE4 不受影响，待核验。"
                 % _detail)
         gate_note += f'<p class="{_cls}"{_style}>{_txt}</p>'
+    if s.get("basis_conflict"):
+        gate_note += (f'<p class="cap" style="color:#b45309">口径分歧：{s["win_label"]}有 '
+                      f'{s["basis_conflict"]} 日金额方向与份额方向相反（|金额| ≥ 1 亿），'
+                      f'请复核净值/份额口径。</p>')
 
     # 结构层图墙：卡片与"峰值→最新"回落全部由数据生成，不手写数字
     # 标签按截面年份动态生成（2025 截面写 2025 年初，基数日明示），避免历史回放出现"2026 年初 +0%"
@@ -1042,7 +1060,7 @@ details p{{margin:8px 0 0;line-height:1.8}}
   <div class="k"><div class="t">最新单日（{d1['date'].strftime('%m-%d')}）</div>
     <div class="v {'up' if d1['amt'] > 0 else 'down' if d1['amt'] < 0 else ''}">{_amt(d1['amt'])} 亿元</div>
     <div class="n">份额 {d1['share']:+,.1f} 亿份｜分位 {'%.0f' % d1['pct'] if pd.notna(d1['pct']) else '—'}｜{d1['level']}</div></div>
-  <div class="k"><div class="t">近 5 日净额</div>
+  <div class="k"><div class="t">{s['win_label']}净额</div>
     <div class="v {'up' if w5['flow'] > 0 else 'down' if w5['flow'] < 0 else ''}">{_amt(w5['flow'])} 亿元</div>
     <div class="n">{w5['share']:+,.1f} 亿份｜区间 {_amt(w5['amt_min'])} ~ {_amt(w5['amt_max'])}</div></div>
   <div class="k"><div class="t">近 20 日净额</div>
@@ -1066,7 +1084,7 @@ details p{{margin:8px 0 0;line-height:1.8}}
 <p class="sub">按指数分组，品种净流入/净流出分列（净额会把组内正负抵消、掩盖分化）。单位：亿元，按份额变化×前一日净值估算。</p>
 <div class="table-wrap">
 <table>
-  <thead><tr><th>分组</th><th>近 5 日净额</th><th>品种净流入合计</th><th>品种净流出合计</th><th>近 20 日净额</th><th>组内最大单只</th><th class="hide-sm">对应图卡</th></tr></thead>
+  <thead><tr><th>分组</th><th>{s['win_label']}净额</th><th>品种净流入合计</th><th>品种净流出合计</th><th>近 20 日净额</th><th>组内最大单只</th><th class="hide-sm">对应图卡</th></tr></thead>
   <tbody>
 {chr(10).join(st_rows)}
   </tbody>
@@ -1361,7 +1379,7 @@ def _inline_echarts(html: str) -> str:
 
 
 def render(as_of=None, write_state=True, inline_assets=False, kind="周报",
-           verify_rows=None, replay=False, health_summary=None):
+           verify_rows=None, replay=False, health_summary=None, week_days=None):
     """生成产品页，返回 (页面路径, stats)。
 
     只读上游数据与台账，只写 output/。供 scripts/daily.py 与 scripts/weekly.py 共用。
@@ -1373,7 +1391,7 @@ def render(as_of=None, write_state=True, inline_assets=False, kind="周报",
         df, c4, c13, hs = df.loc[:t], c4.loc[:t], c13.loc[:t], hs.loc[:t]
 
     s = build_stats(df, c4, c13, hs, kind=kind, replay=replay,
-                    health_summary=health_summary)
+                    health_summary=health_summary, week_days=week_days)
     charts = build_charts(s, sh, closes)
     state = None
     if STATE.exists():

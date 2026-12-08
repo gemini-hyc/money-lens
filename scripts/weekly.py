@@ -84,6 +84,7 @@ def main() -> int:
         verify_rows=verify_rows,
         replay=bool(args.date),
         health_summary=health_summary,
+        week_days=week_days,
     )
     if not args.date:
         state = verify.build_state(full, week_end, week_days,
