@@ -61,6 +61,23 @@ def test_daily_exit_2_is_propagated_and_not_marked(monkeypatch, tmp_path):
     assert not (tmp_path / "state" / "daily_2026-12-07.done").exists()
 
 
+def test_daily_old_share_is_exit_1_even_if_old_marker_exists(monkeypatch, tmp_path):
+    today = pd.Timestamp.today().normalize()
+    expected = today - pd.Timedelta(days=1)
+    older = expected - pd.Timedelta(days=1)
+    _patch(monkeypatch, tmp_path, _Proc(0, ""))
+    monkeypatch.setattr(run, "_latest_share_date", lambda: older)
+    monkeypatch.setattr(run.freshness, "index_trade_dates", lambda: [older, expected, today])
+    monkeypatch.setattr(run, "_post_webhook", lambda *a: None)
+    monkeypatch.setattr(run.subprocess, "run",
+                        lambda *a, **k: (_ for _ in ()).throw(AssertionError("不应跑")))
+
+    assert run.main(["--mode", "daily"]) == 1
+    status = json.loads((tmp_path / "state" / "daily_last_run.json").read_text(encoding="utf-8"))
+    assert status["exit"] == 1
+    assert "数据未就绪" in status["message"]
+
+
 def test_weekly_uses_week_end_marker(monkeypatch, tmp_path):
     proc = _Proc(0, "页面：/tmp/week.html\n周报已生成\n")
     _patch(monkeypatch, tmp_path, proc)

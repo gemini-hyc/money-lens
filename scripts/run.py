@@ -145,6 +145,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         # 日报只在交易日跑；节假日由日历判断，不依赖 launchd 的 Mon-Fri
+        expected = None
         if mode == "daily" and not args.date:
             trade_days = {pd.Timestamp(d).normalize() for d in freshness.index_trade_dates()}
             today = pd.Timestamp.today().normalize()
@@ -154,6 +155,8 @@ def main(argv: list[str] | None = None) -> int:
                 _write_status(mode, payload)
                 _log(mode, "skip non-trading")
                 return 0
+            prev_days = [d for d in trade_days if d < today]
+            expected = max(prev_days) if prev_days else None
 
         # 幂等键：日报用最新份额日；周报用 week_end
         if mode == "weekly":
@@ -168,6 +171,14 @@ def main(argv: list[str] | None = None) -> int:
             key_str = key.strftime("%Y-%m-%d") if key is not None else None
 
         marker = _marker(mode, key_str)
+        # 份额还没到“上一交易日”：不能因为旧日的 done 标记而静默跳过，必须报 1
+        if mode == "daily" and expected is not None and (key is None or key < expected):
+            payload = {"ts": _now(), "mode": mode, "exit": 1,
+                       "share_last": key_str, "message": f"数据未就绪：期望 {expected.date()}，最新 {key_str}"}
+            _write_status(mode, payload)
+            _log(mode, f"exit=1 not ready expected={expected.date()} latest={key_str}")
+            _post_webhook(f"money-lens daily 失败 exit=1：{payload['message']}", payload)
+            return 1
         if marker and marker.exists() and not args.force:
             payload = {"ts": _now(), "mode": mode, "exit": 0, "skipped": "done",
                        "share_last": key_str, "message": "同一数据日/周已完成"}
