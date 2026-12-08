@@ -180,8 +180,12 @@ def main(argv: list[str] | None = None) -> int:
             _post_webhook(f"money-lens daily 失败 exit=1：{payload['message']}", payload)
             return 1
         if marker and marker.exists() and not args.force:
+            share_last, as_of = _ledger_dates()
             payload = {"ts": _now(), "mode": mode, "exit": 0, "skipped": "done",
-                       "share_last": key_str, "message": "同一数据日/周已完成"}
+                       "share_last": share_last.strftime("%Y-%m-%d") if share_last is not None else None,
+                       "as_of": as_of.strftime("%Y-%m-%d") if as_of is not None else None,
+                       "week_end": key_str if mode == "weekly" else None,
+                       "message": "同一数据日/周已完成"}
             _write_status(mode, payload)
             _log(mode, f"skip done {key_str}")
             return 0
