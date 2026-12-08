@@ -93,3 +93,11 @@ def test_legacy_state_is_na():
     df, idx = _df()
     rows = verify.evaluate_falsifiers(df, {"week_end": "2026-01-01", "week_flow": 1}, idx[-1])
     assert rows[0]["status"] == "na"
+
+
+def test_level_decay_unavailable_stays_pending():
+    df, idx = _df()
+    state = _state(idx)
+    df.loc[idx[5:8], "level_CORE4"] = "数据不可用"
+    rows = verify.evaluate_falsifiers(df, state, idx[-1])
+    assert rows[1]["status"] == "pending"

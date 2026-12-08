@@ -143,10 +143,11 @@ def evaluate_falsifiers(df: pd.DataFrame, state: dict, as_of) -> list[dict]:
                 rows.append({"id": fid, "desc": "连续 3 日档位 ≤ 常规", "observed": "短周样本不足",
                              "status": "pending", "progress": ""})
                 continue
-            run = best = 0
+            run = best = unavail = 0
             for d in days:
                 lv = str(df.at[d, "level_CORE4"])
                 if lv == "数据不可用":
+                    unavail += 1
                     continue
                 if lv in ("常规", "样本不足"):
                     run += 1
@@ -155,8 +156,8 @@ def evaluate_falsifiers(df: pd.DataFrame, state: dict, as_of) -> list[dict]:
                     run = 0
             if best >= 3:
                 status, obs = "triggered", f"已连续 {best} 日"
-            elif len(days) < 3:
-                status, obs = "pending", f"{len(days)}/3 日"
+            elif unavail or len(days) < 3:
+                status, obs = "pending", f"{best}/3 日"
             else:
                 status, obs = "holding", f"{best}/3 日"
             rows.append({"id": fid, "desc": "连续 3 日档位 ≤ 常规", "observed": obs,
