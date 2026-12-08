@@ -13,7 +13,8 @@ output:
   dir: "output"
   pages_dir: "output/pages"           # 产品页（HTML，自包含与否见 page.py 说明）
   ledger_csv: "output/big_money_daily.csv"   # 日频信号台账（派生，可重建）
-  state_file: "output/state/obs_state.json"  # 上一期对照（供"今日变化"分支）
+  state_file: "output/state/obs_state.json"  # 旧版每日状态（只读兼容）
+  weekly_state_dir: "output/state/weekly"    # 周报状态：每期一个 <week_end>.json
   health_dir: "output/health"         # 份额体检
 
 evidence:

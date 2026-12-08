@@ -1,8 +1,14 @@
 """日报 brief：6–8 行、先单日、带金额前三与强信号提示。"""
 import numpy as np
 import pandas as pd
+import pytest
 
 from money import brief
+
+
+@pytest.fixture(autouse=True)
+def _isolate_weekly_state(tmp_path, monkeypatch):
+    monkeypatch.setattr(brief, "WEEKLY_STATE_DIR", tmp_path / "weekly")
 
 
 def _frame() -> pd.DataFrame:

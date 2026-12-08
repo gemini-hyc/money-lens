@@ -75,6 +75,7 @@ def main() -> int:
             write_state=False,                      # 日报页不写周状态
             inline_assets=not args.external_assets,
             kind="日报",
+            replay=bool(args.date),
         )
         print(f"页面：{out}")
         print(brief.render(view, as_of, lag=lag, note="" if not args.date else "回放"))

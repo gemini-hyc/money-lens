@@ -85,6 +85,10 @@ class Config:
         return self._p("output.state_file", "output/state/obs_state.json")
 
     @property
+    def weekly_state_dir(self) -> Path:
+        return self._p("output.weekly_state_dir", "output/state/weekly")
+
+    @property
     def health_dir(self) -> Path:
         return self._p("output.health_dir", "output/health")
 

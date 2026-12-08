@@ -7,9 +7,11 @@ import pandas as pd
 
 from config import Config
 from config.pools import CORE4, CORE13, POOLS
+from money import verify
 
 _CFG = Config.instance()
 IDX = _CFG.index_daily_dir / f"{_CFG.get('report.main_index', '000300.SH')}.parquet"
+WEEKLY_STATE_DIR = _CFG.weekly_state_dir
 
 
 def _close() -> pd.Series:
@@ -99,10 +101,12 @@ def render(df: pd.DataFrame, as_of, lag: int = 0, note: str = "",
     else:
         mkt = f"当日沪深300 {hs_d1*100:+.2f}% → {r.get('quad_CORE4', '—')}"
 
-    if weekly_state is None:
-        fals = "上周证伪：未启用（C3 后接入）"
+    state = weekly_state if weekly_state is not None else verify.latest_week(WEEKLY_STATE_DIR)
+    if state:
+        rows = verify.evaluate_falsifiers(df, state, as_of)
+        fals = f"上周证伪（截至 {state.get('week_end')}）：{verify.summary(rows)}"
     else:
-        fals = f"上周证伪：{weekly_state.get('summary', '已接入')}"
+        fals = "上周证伪：未启用（C3 后接入）"
 
     lines = [head] + ([warning] if warning else []) + [
         latest, rhythm, f"当日金额前三：{top_txt}", mkt, fals]

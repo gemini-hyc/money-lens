@@ -27,7 +27,9 @@ import pandas as pd
 
 from config import Config
 from config.pools import POOLS, VERSION, disclosure_text
+from money import freshness
 from money.signals import read_panel, apply_split_restore, SHARE_DIR
+from money.verify import STATUS_TEXT
 
 logger = logging.getLogger("money.page")
 
@@ -235,7 +237,7 @@ def window(s, n):
     }
 
 
-def build_stats(df, c4, c13, hs, kind="周报"):
+def build_stats(df, c4, c13, hs, kind="周报", replay=False, health_summary=None):
     last = min(c4.index[-1], df.index[-1])
     df = df.loc[:last]
     s = {"df": df, "c4": c4, "c13": c13, "hs": hs,
@@ -267,6 +269,34 @@ def build_stats(df, c4, c13, hs, kind="周报"):
         s["neutral_days"] = 0
 
     # 最新单日（C0.1）：顶部结论先写它，避免被 5 日累计淹没
+    # 数据质量行（C4）：新鲜度 + 门禁覆盖 + 最近 30 日体检
+    _cov = pd.to_numeric(df["coverage"], errors="coerce").fillna(0)
+    _share_last = df.index[_cov > 0][-1] if (_cov > 0).any() else s["last"]
+    _lag, _ = 0, ""
+    if not replay:
+        try:
+            _, _lag, _ = freshness.readiness(_share_last, freshness.index_trade_dates())
+        except Exception:
+            _lag = 0
+    if replay:
+        s["quality_text"] = "数据质量：历史回放，不做新鲜度判定"
+    else:
+        if kind == "周报":
+            _fresh = "周报截止"
+        else:
+            _fresh = "最新" if _lag == 0 else f"落后 {_lag} 个交易日"
+        _h = health_summary or {}
+        if _h:
+            _bad, _miss = _h.get("bad", 0), _h.get("miss", 0)
+            _health = ("近 30 日无 BAD/MISS" if not _bad and not _miss
+                       else f"近 30 日 BAD {_bad} / MISS {_miss}")
+            if _h.get("asof") is not None:
+                _health += f"｜最近体检 {pd.Timestamp(_h['asof']).date()}"
+        else:
+            _health = "未体检"
+        s["quality_text"] = (f"数据质量：份额 {_share_last.date()}（{_fresh}）｜"
+                             f"门禁覆盖 {s['coverage']}/18｜{_health}")
+
     s["d1"] = {
         "date": s["last_valid"],
         "amt": float(r["s1_amt_CORE4"]) if pd.notna(r["s1_amt_CORE4"]) else np.nan,
@@ -351,6 +381,24 @@ def build_stats(df, c4, c13, hs, kind="周报"):
                 row[f"{key}_in"] = row[f"{key}_out"] = np.nan
                 row[f"{key}_n"] = 0
         s["struct"].append(row)
+
+    # CORE4 四只分解（C5）：只描述贡献，不推断"谁在买"
+    s["core4_breakdown"] = []
+    for _c in POOLS["CORE4"]:
+        _row = {"code": _c, "name": SHORT.get(_c, _c), "w5": np.nan, "w20": np.nan, "share": np.nan}
+        for _key, _w in (("w5", s["w5"]), ("w20", s["w20"])):
+            _col = f"amt_{_c}"
+            if _col in df.columns and df.loc[_w["days"], _col].notna().all():
+                _row[_key] = float(df.loc[_w["days"], _col].sum())
+        s["core4_breakdown"].append(_row)
+    _pos = sum(r["w5"] for r in s["core4_breakdown"] if pd.notna(r["w5"]) and r["w5"] > 0)
+    _neg = sum(-r["w5"] for r in s["core4_breakdown"] if pd.notna(r["w5"]) and r["w5"] < 0)
+    for _row in s["core4_breakdown"]:
+        _v = _row["w5"]
+        if pd.notna(_v) and _v > 0:
+            _row["share"] = _v / _pos if _pos else np.nan
+        elif pd.notna(_v) and _v < 0:
+            _row["share"] = (-_v / _neg) if _neg else np.nan
 
     # 年内高低点（历史参照，不作"回补/反转"分界）
     # 2026-11-05 修：窗口按截面年份取，不写死 2026（回放 2025 截面时低/高点落在 2025，
@@ -709,7 +757,7 @@ def falsifiers(s):
 
 # ---------------------------------------------------------------- HTML
 
-def build_html(s, state, charts, kind="周报"):
+def build_html(s, state, charts, kind="周报", verify_rows=None):
     # 注：s["df"]/["c4"]/["c13"]/["hs"] 在此函数内不再直接使用（全部经 s[...] 取值），
     # 2026-11-05 删除无用解包，避免"看起来用了原始序列"的误导。
     # 锚点块按实际可用锚点生成（历史截面只展示截面日之前的锚点；占比不可得写"—"）
@@ -827,6 +875,16 @@ def build_html(s, state, charts, kind="周报"):
         f'<tr><td class="g">{k}</td>{v}</tr>' for k, v in br_rows)
 
     fals = "".join(f"<li>{x}</li>" for x in falsifiers(s))
+    if verify_rows:
+        _rows = "".join(
+            f'<tr><td class="g">{r["desc"]}</td><td>{r["observed"]}</td>'
+            f'<td>{STATUS_TEXT.get(r["status"], r["status"])}</td></tr>'
+            for r in verify_rows)
+        verify_block = ('<table><thead><tr><th>上周证伪条件</th>'
+                        '<th>本周观测</th><th>状态</th></tr></thead>'
+                        f'<tbody>{_rows}</tbody></table>')
+    else:
+        verify_block = f"<p>{change_sentence(s, state)}</p>"
     gate_note = ("" if s["gate_ok"] else
                  '<p class="warn">当日门禁未通过（观察池覆盖 %d/18），本节流量字段为空，仅作状态记录。</p>' % s["coverage"])
     if s.get("split_suspect"):
@@ -956,9 +1014,10 @@ details p{{margin:8px 0 0;line-height:1.8}}
 <body>
 <div class="wrap">
 
-<h2 class="sec">大资金承接观察<span class="tag">描述级 · 非信号</span></h2>
+<h2 class="sec">大资金承接观察<span class="tag">{'周报' if kind == '周报' else '日报'} · 描述级</span></h2>
 <p class="sub">数据截止 {s['last'].date()}（T-1）｜池版本 {VERSION}｜门禁覆盖 {s['coverage']}/18｜
 信号口径：核心四只沪深300ETF（CORE4），档位与连续性取同池字段；主图为全市场视角（CORE13）</p>
+<p class="sub dim">{s.get('quality_text', '')}</p>
 
 <div class="lead">
 {week_sentence(s).rstrip() if kind == "周报" else stage_sentence(s).rstrip()}
@@ -1016,6 +1075,14 @@ details p{{margin:8px 0 0;line-height:1.8}}
 <p class="cap">只统计池内 18 只宽基；"其他观察"含身份未经披露确认的品种，仅作对照，不并入核心口径。
 “品种净流入/流出”= 组内各只近 5 日净额按正负分列求和，<b>不是逐日现金流</b>；
 组与下方图卡的对应见“对应图卡”列。</p>
+<h3 class="sub3">CORE4 四只分解</h3>
+<div class="table-wrap"><table>
+  <thead><tr><th>代码</th><th>简称</th><th>近 5 日（亿元）</th><th>近 20 日（亿元）</th><th>占 CORE4 同向合计</th></tr></thead>
+  <tbody>
+{chr(10).join(f'<tr><td class="g">{r["code"][:6]}</td><td class="g">{r["name"]}</td><td class="num {"up" if pd.notna(r["w5"]) and r["w5"] > 0 else "down" if pd.notna(r["w5"]) and r["w5"] < 0 else ""}">{yi(r["w5"])}</td><td class="num dim">{yi(r["w20"])}</td><td class="num dim">{("%.0f%%" % (r["share"]*100)) if pd.notna(r["share"]) else "—"}</td></tr>' for r in s["core4_breakdown"])}
+  </tbody>
+</table></div>
+<p class="cap">四只金额之和与 CORE4 同池合计一致；“同向合计”只把正贡献（或负贡献）作分母，不把反向品种算进去。</p>
 
 <h3 class="sub3">两年轨迹：每组的指数与份额</h3>
 <p class="sub">上图看"钱进钱出到哪个指数"，下图看存量。橙线＝该组 ETF 场内份额合计（右轴，亿份，已按公告比例还原折算），
@@ -1041,7 +1108,7 @@ details p{{margin:8px 0 0;line-height:1.8}}
 <h2 class="sec">五、下次验证</h2>
 <div class="card verify">
   <h3>上期判断是否兑现</h3>
-  <p>{change_sentence(s, state)}</p>
+  {verify_block}
   <h3 style="margin-top:12px">本期判断的证伪条件</h3>
   <ul>
     {fals}
@@ -1293,7 +1360,8 @@ def _inline_echarts(html: str) -> str:
     return html.replace(tag, "<script>" + src.read_text(encoding="utf-8") + "</script>")
 
 
-def render(as_of=None, write_state=True, inline_assets=False, kind="周报"):
+def render(as_of=None, write_state=True, inline_assets=False, kind="周报",
+           verify_rows=None, replay=False, health_summary=None):
     """生成产品页，返回 (页面路径, stats)。
 
     只读上游数据与台账，只写 output/。供 scripts/daily.py 与 scripts/weekly.py 共用。
@@ -1304,7 +1372,8 @@ def render(as_of=None, write_state=True, inline_assets=False, kind="周报"):
         t = pd.Timestamp(as_of)
         df, c4, c13, hs = df.loc[:t], c4.loc[:t], c13.loc[:t], hs.loc[:t]
 
-    s = build_stats(df, c4, c13, hs, kind=kind)
+    s = build_stats(df, c4, c13, hs, kind=kind, replay=replay,
+                    health_summary=health_summary)
     charts = build_charts(s, sh, closes)
     state = None
     if STATE.exists():
@@ -1317,7 +1386,7 @@ def render(as_of=None, write_state=True, inline_assets=False, kind="周报"):
         except Exception:
             state = None
 
-    html = build_html(s, state, charts, kind=kind)
+    html = build_html(s, state, charts, kind=kind, verify_rows=verify_rows)
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     if inline_assets:
         html = _inline_echarts(html)
@@ -1353,7 +1422,8 @@ def main():
 
     out, s = render(args.date,
                     write_state=(not args.no_state and not args.date),
-                    inline_assets=args.inline_assets)
+                    inline_assets=args.inline_assets,
+                    replay=bool(args.date))
     print(f"输出：{out}")
     print(f"最新日 {s['last'].date()}｜档位(CORE4) {s['level']}｜近5日 {s['w5']['flow']:+,.0f} 亿元"
           f"｜近20日 {s['w20']['flow']:+,.0f} 亿元｜连续{s['seg_dir']} "

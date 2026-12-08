@@ -21,7 +21,11 @@ if str(PROJECT_ROOT) not in sys.path:
 
 import pandas as pd  # noqa: E402
 
-from money import freshness, page as page_mod, signals, weeks  # noqa: E402
+from config import Config  # noqa: E402
+from money import freshness, page as page_mod, signals, verify, weeks  # noqa: E402
+from money.health import scan_one  # noqa: E402
+
+_CFG = Config.instance()
 
 
 def main() -> int:
@@ -55,13 +59,39 @@ def main() -> int:
         print("ERROR：没有任何一天通过门禁，拒不生成周报", file=sys.stderr)
         return 2
 
+    prev = verify.previous_week(_CFG.weekly_state_dir, week_end)
+    verify_rows = verify.evaluate_falsifiers(full, prev, week_end) if prev else []
+
+    health_summary = None
+    try:
+        files = sorted(_CFG.share_dir.glob("*/*/*.parquet"))[-30:]
+        rows = [scan_one(f) for f in files]
+        health_summary = {
+            "days": len(rows),
+            "bad": sum(r["status"] == "BAD" for r in rows),
+            "miss": sum(r["status"] == "MISS" for r in rows),
+            "warn": sum(r["status"] == "WARN" for r in rows),
+            "asof": max((r["date"] for r in rows), default=None),
+        }
+    except Exception:
+        health_summary = None
+
     out, s = page_mod.render(
         week_end.strftime("%Y-%m-%d"),
-        write_state=False,                          # 周状态由 C3 的 verify 负责
+        write_state=False,                          # 周状态由 verify 负责
         inline_assets=not args.external_assets,
         kind="周报",
+        verify_rows=verify_rows,
+        replay=bool(args.date),
+        health_summary=health_summary,
     )
+    if not args.date:
+        state = verify.build_state(full, week_end, week_days,
+                                   hs_chg_week=s["w5"]["hs_chg"])
+        verify.write_state(_CFG.weekly_state_dir, state)
     print(f"页面：{out}")
+    if verify_rows:
+        print(f"证伪：{verify.summary(verify_rows)}")
     print(f"{note}：{week_end.date()}｜CORE4 近 5 日 {s['w5']['flow']:+,.1f} 亿元"
           f"｜档位 {s['level']}｜连续段 {s['run_len']} 日")
     return 0
