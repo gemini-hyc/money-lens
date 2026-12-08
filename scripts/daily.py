@@ -52,7 +52,7 @@ def main() -> int:
     usable = view[view["gate_ok"].fillna(False).astype(bool)]
     if usable.empty:
         print("ERROR：没有任何一天通过门禁，拒不生成 brief", file=sys.stderr)
-        return 1
+        return 2
     as_of = usable.index[-1]
 
     lag, note = 0, "回放"

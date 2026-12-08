@@ -130,6 +130,71 @@ docs/            口径红线、变更记录
 tests/           纯单测 4 组 + 1 个真实数据冒烟
 ```
 
+## 无人值守
+
+### 手动跑壳
+
+`scripts/daily.py` / `weekly.py` 是业务入口；定时器调用的是 `scripts/run.py`：
+
+```bash
+make run-daily                  # 锁 + 幂等 + 状态 + 可选 Webhook
+make run-weekly
+python scripts/run.py --mode daily --force
+```
+
+- 锁：`output/state/daily.lock` / `weekly.lock`，已有实例在跑时退出 0；
+- 幂等：成功标记 `daily_<share_last>.done` / `weekly_<week_end>.done`，同一数据日/周重复运行跳过；
+- 状态：`output/state/daily_last_run.json` / `weekly_last_run.json`；
+- 日志：`output/logs/daily-YYYYMM.log` / `weekly-YYYYMM.log`。
+
+退出码：
+
+| 退出码 | 含义 |
+|---|---|
+| 0 | 成功或按幂等跳过 |
+| 1 | 数据未就绪（日报份额落后 ≥2；周报 `share_last < week_end`） |
+| 2 | 没有任何一天通过门禁 |
+| 3 | 未捕获异常或运行壳自身失败 |
+
+### launchd
+
+```bash
+python scheduler/register.py --show          # 只打印 cron 形式与解释器
+python scheduler/register.py --install       # 生成 output/launchd/*.plist
+plutil -lint output/launchd/*.plist
+python scheduler/register.py --install --apply   # 安装并 bootstrap 到 ~/Library/LaunchAgents/
+```
+
+时点：
+
+- 日报：交易日 22:30（份额 21:30 落地后 60 分钟）；
+- 周报：周一 22:45；周二 22:30 再试一次（周一成功则幂等跳过）。
+
+解释器优先级：`MONEY_LENS_PYTHON` > `.venv/bin/python3` > 当前解释器。
+`--apply` 会先 `bootout` 再 `bootstrap gui/$UID`，失败才退回 `launchctl load -w`。
+
+### 告警
+
+Webhook 默认关闭。只有环境变量 `MONEY_LENS_WEBHOOK` 存在时才推送：
+
+- 日报成功：6–8 行 brief 正文；
+- 周报成功：摘要 + 页面路径；
+- 失败：`mode / exit / message / share_last / week_end`。
+
+**token 只放环境变量，不写进仓、配置或 plist**。launchd 不继承终端环境，
+需要推送时用 `launchctl setenv MONEY_LENS_WEBHOOK '<url>'` 临时注入，
+或在你自己的私密启动脚本里导出；不要把 token 写进本仓。
+
+### 运行手册
+
+| 现象 | 含义 | 处理 |
+|---|---|---|
+| 退出 1，`份额落后 ≥2` | 同步中断 | 查 `~/quant-data/fund/share` 最新文件与同步日志；不要手工改台账 |
+| 退出 1，`周报数据未就绪` | 周五份额尚未落地 | 通常是周一 21:30 前跑早了；22:30 后重跑 `make weekly` |
+| 退出 2，`无门禁可用日` | 源数据整体异常 | 先跑 `python -m money.health --bad` |
+| 退出 3 + 日志 traceback | 代码/依赖问题 | 保留对应的 `*_last_run.json` 与日志，回滚到上一提交 |
+| 页面提示“未登记折算” | 检测到新拆分/合并 | 核对基金公告 → 补 `SPLIT_EVENTS` → 重跑 `make selftest` → `--force` 出页 |
+
 ## 当前边界（交付前必须知道）
 
 1. **不含广度指标**。"市场回应"只用沪深300 区间涨跌 + CORE4 资金方向两类量。

@@ -13,7 +13,7 @@ else
 RUN_PY  := $(VENV_PY)
 endif
 
-.PHONY: help venv install install-dev test lint fmt typecheck check daily daily-page daily-no-page weekly selftest
+.PHONY: help venv install install-dev test lint fmt typecheck check daily daily-page daily-no-page weekly run-daily run-weekly selftest
 
 help:
 	@echo "make venv         创建虚拟环境"
@@ -25,6 +25,8 @@ help:
 	@echo "make daily        重算台账 + 6–8 行 brief（默认不出 HTML）"
 	@echo "make daily-page   重算台账 + 当日完整页"
 	@echo "make weekly       生成上一完整周的单文件周报"
+	@echo "make run-daily    无人值守壳：锁/幂等/状态/告警（日报）"
+	@echo "make run-weekly   无人值守壳：锁/幂等/状态/告警（周报）"
 	@echo "make daily ARGS=--date 2026-11-03  历史回放"
 	@echo "make selftest     信号层 7 项自检"
 	@echo ""
@@ -61,6 +63,12 @@ daily-page:
 
 weekly:
 	$(RUN_PY) scripts/weekly.py $(ARGS)
+
+run-daily:
+	$(RUN_PY) scripts/run.py --mode daily $(ARGS)
+
+run-weekly:
+	$(RUN_PY) scripts/run.py --mode weekly $(ARGS)
 
 daily-no-page:
 	$(RUN_PY) scripts/daily.py $(ARGS)

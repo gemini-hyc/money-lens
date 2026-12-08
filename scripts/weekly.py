@@ -51,6 +51,9 @@ def main() -> int:
         print(f"ERROR：周报数据未就绪 —— 份额截止 {share_last.date()}，"
               f"周结束日 {week_end.date()}（周五份额通常在下周一 21:30 落地）", file=sys.stderr)
         return 1
+    if not full["gate_ok"].fillna(False).astype(bool).any():
+        print("ERROR：没有任何一天通过门禁，拒不生成周报", file=sys.stderr)
+        return 2
 
     out, s = page_mod.render(
         week_end.strftime("%Y-%m-%d"),
