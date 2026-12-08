@@ -67,8 +67,11 @@ def test_daily_old_share_is_exit_1_even_if_old_marker_exists(monkeypatch, tmp_pa
     older = expected - pd.Timedelta(days=1)
     _patch(monkeypatch, tmp_path, _Proc(0, ""))
     monkeypatch.setattr(run, "_latest_share_date", lambda: older)
-    monkeypatch.setattr(run.freshness, "index_trade_dates", lambda: [older, expected, today])
+    # 指数日线也停在 older/expected（上游整体断更），max < today，不能判成非交易日
+    monkeypatch.setattr(run.freshness, "index_trade_dates", lambda: [older, expected])
     monkeypatch.setattr(run, "_post_webhook", lambda *a: None)
+    (tmp_path / "state").mkdir(exist_ok=True)
+    (tmp_path / "state" / f"daily_{older.date()}.done").touch()
     monkeypatch.setattr(run.subprocess, "run",
                         lambda *a, **k: (_ for _ in ()).throw(AssertionError("不应跑")))
 
@@ -90,6 +93,46 @@ def test_weekly_uses_week_end_marker(monkeypatch, tmp_path):
     assert status["week_end"] == "2026-12-04"
     assert status["as_of"] == "2026-12-04"
     assert (tmp_path / "state" / "weekly_2026-12-04.done").exists()
+
+    monkeypatch.setattr(run.subprocess, "run",
+                        lambda *a, **k: (_ for _ in ()).throw(AssertionError("不应再跑")))
+    assert run.main(["--mode", "weekly"]) == 0
+    skipped = json.loads((tmp_path / "state" / "weekly_last_run.json").read_text(encoding="utf-8"))
+    assert skipped["skipped"] == "done"
+    assert skipped["as_of"] == "2026-12-04"
+    assert skipped["share_last"] == "2026-12-07"
+
+
+def test_replay_does_not_touch_marker_or_production_status(monkeypatch, tmp_path):
+    calls = {}
+
+    def fake_run(cmd, **kwargs):
+        calls["cmd"] = cmd
+        return _Proc(0, "页面：/tmp/replay.html\n大资金承接观察 2026-12-04\n")
+
+    _patch(monkeypatch, tmp_path, _Proc(0, ""))
+    monkeypatch.setattr(run.subprocess, "run", fake_run)
+    monkeypatch.setattr(run, "_post_webhook",
+                        lambda *a: (_ for _ in ()).throw(AssertionError("回放不应推送")))
+
+    assert run.main(["--mode", "daily", "--date", "2026-12-04"]) == 0
+    assert "--date" in calls["cmd"] and "2026-12-04" in calls["cmd"]
+    assert not (tmp_path / "state" / "daily_2026-12-07.done").exists()
+    assert not (tmp_path / "state" / "daily_last_run.json").exists()
+    replay = json.loads((tmp_path / "state" / "daily_replay_last_run.json").read_text(encoding="utf-8"))
+    assert replay["as_of"] == "2026-12-04"
+
+
+def test_weekly_no_trading_day_is_skipped_not_traceback(monkeypatch, tmp_path):
+    _patch(monkeypatch, tmp_path, _Proc(0, ""))
+    monkeypatch.setattr(run.weeks, "previous_week",
+                        lambda *a: (_ for _ in ()).throw(ValueError("上周无交易日")))
+    monkeypatch.setattr(run.subprocess, "run",
+                        lambda *a, **k: (_ for _ in ()).throw(AssertionError("不应跑")))
+
+    assert run.main(["--mode", "weekly"]) == 0
+    status = json.loads((tmp_path / "state" / "weekly_last_run.json").read_text(encoding="utf-8"))
+    assert status["skipped"] == "no-week"
 
 
 def test_webhook_payload_is_text_and_not_stored(monkeypatch, tmp_path):

@@ -135,59 +135,73 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     mode = args.mode
+    replay = bool(args.date)
+    status_mode = f"{mode}_replay" if replay else mode
     lock_path = STATE_DIR / f"{mode}.lock"
     with _flock(lock_path) as got:
         if not got:
-            payload = {"ts": _now(), "mode": mode, "exit": 0, "skipped": "locked",
+            payload = {"ts": _now(), "mode": status_mode, "exit": 0, "skipped": "locked",
                        "message": "已有实例在跑"}
-            _write_status(mode, payload)
-            _log(mode, "skip locked")
+            _write_status(status_mode, payload)
+            _log(status_mode, "skip locked")
             return 0
 
-        # 日报只在交易日跑；节假日由日历判断，不依赖 launchd 的 Mon-Fri
+        # 日报只在交易日跑；只有“指数日线已经更新到今天、但今天不在日历里”
+        # 才认定为节假日。上游整体断更时指数 max < today，不能误判为非交易日。
         expected = None
-        if mode == "daily" and not args.date:
+        if mode == "daily" and not replay:
             trade_days = {pd.Timestamp(d).normalize() for d in freshness.index_trade_dates()}
             today = pd.Timestamp.today().normalize()
-            if trade_days and today not in trade_days:
-                payload = {"ts": _now(), "mode": mode, "exit": 0,
+            if trade_days and max(trade_days) >= today and today not in trade_days:
+                payload = {"ts": _now(), "mode": status_mode, "exit": 0,
                            "skipped": "non-trading", "message": "非交易日"}
-                _write_status(mode, payload)
-                _log(mode, "skip non-trading")
+                _write_status(status_mode, payload)
+                _log(status_mode, "skip non-trading")
                 return 0
             prev_days = [d for d in trade_days if d < today]
             expected = max(prev_days) if prev_days else None
 
-        # 幂等键：日报用最新份额日；周报用 week_end
+        # 幂等键：日报用最新份额日；周报用 week_end；回放用 --date，不碰生产标记
         if mode == "weekly":
-            if args.date:
+            if replay:
                 key = pd.Timestamp(args.date)
             else:
-                key, _, _ = weeks.previous_week(pd.Timestamp.today(),
-                                                freshness.index_trade_dates())
+                try:
+                    key, _, _ = weeks.previous_week(pd.Timestamp.today(),
+                                                    freshness.index_trade_dates())
+                except ValueError as exc:
+                    payload = {"ts": _now(), "mode": status_mode, "exit": 0,
+                               "skipped": "no-week", "message": f"上周无交易日：{exc}"}
+                    _write_status(status_mode, payload)
+                    _log(status_mode, f"skip no-week {exc}")
+                    return 0
+            key_str = key.strftime("%Y-%m-%d")
+        elif replay:
+            key = pd.Timestamp(args.date)
             key_str = key.strftime("%Y-%m-%d")
         else:
             key = _latest_share_date()
             key_str = key.strftime("%Y-%m-%d") if key is not None else None
 
-        marker = _marker(mode, key_str)
+        marker = None if replay else _marker(mode, key_str)
         # 份额还没到“上一交易日”：不能因为旧日的 done 标记而静默跳过，必须报 1
-        if mode == "daily" and expected is not None and (key is None or key < expected):
-            payload = {"ts": _now(), "mode": mode, "exit": 1,
+        if mode == "daily" and not replay and expected is not None and (key is None or key < expected):
+            payload = {"ts": _now(), "mode": status_mode, "exit": 1,
                        "share_last": key_str, "message": f"数据未就绪：期望 {expected.date()}，最新 {key_str}"}
-            _write_status(mode, payload)
-            _log(mode, f"exit=1 not ready expected={expected.date()} latest={key_str}")
+            _write_status(status_mode, payload)
+            _log(status_mode, f"exit=1 not ready expected={expected.date()} latest={key_str}")
             _post_webhook(f"money-lens daily 失败 exit=1：{payload['message']}", payload)
             return 1
         if marker and marker.exists() and not args.force:
             share_last, as_of = _ledger_dates()
-            payload = {"ts": _now(), "mode": mode, "exit": 0, "skipped": "done",
+            payload = {"ts": _now(), "mode": status_mode, "exit": 0, "skipped": "done",
                        "share_last": share_last.strftime("%Y-%m-%d") if share_last is not None else None,
-                       "as_of": as_of.strftime("%Y-%m-%d") if as_of is not None else None,
+                       "as_of": (key_str if mode == "weekly" else
+                                 as_of.strftime("%Y-%m-%d") if as_of is not None else None),
                        "week_end": key_str if mode == "weekly" else None,
                        "message": "同一数据日/周已完成"}
-            _write_status(mode, payload)
-            _log(mode, f"skip done {key_str}")
+            _write_status(status_mode, payload)
+            _log(status_mode, f"skip done {key_str}")
             return 0
 
         cmd = [sys.executable, str(PROJECT_ROOT / "scripts" / f"{mode}.py")]
@@ -202,11 +216,12 @@ def main(argv: list[str] | None = None) -> int:
             proc = subprocess.run(cmd, cwd=PROJECT_ROOT, text=True,
                                   capture_output=True, timeout=900)
         except Exception as exc:
-            payload = {"ts": _now(), "mode": mode, "exit": 3,
+            payload = {"ts": _now(), "mode": status_mode, "exit": 3,
                        "message": f"{type(exc).__name__}: {exc}"}
-            _write_status(mode, payload)
-            _log(mode, f"exception {payload['message']}")
-            _post_webhook(f"money-lens {mode} 失败：{payload['message']}", payload)
+            _write_status(status_mode, payload)
+            _log(status_mode, f"exception {payload['message']}")
+            if not replay:
+                _post_webhook(f"money-lens {mode} 失败：{payload['message']}", payload)
             return 3
 
         sys.stdout.write(proc.stdout)
@@ -216,8 +231,10 @@ def main(argv: list[str] | None = None) -> int:
             exit_code = 3
 
         share_last, as_of = _ledger_dates()
+        if replay:
+            share_last = key
         lag = None
-        if mode == "daily" and share_last is not None:
+        if mode == "daily" and not replay and share_last is not None:
             try:
                 _, lag, _ = freshness.readiness(share_last, freshness.index_trade_dates())
             except Exception:
@@ -229,17 +246,19 @@ def main(argv: list[str] | None = None) -> int:
         message = (proc.stderr.strip().splitlines()[-1] if proc.stderr.strip()
                    else (proc.stdout.strip().splitlines()[-1] if proc.stdout.strip() else ""))
         payload = {
-            "ts": _now(), "mode": mode, "exit": exit_code,
+            "ts": _now(), "mode": status_mode, "exit": exit_code,
             "share_last": share_last.strftime("%Y-%m-%d") if share_last is not None else None,
-            "as_of": (key.strftime("%Y-%m-%d") if mode == "weekly" and key is not None
+            "as_of": (key_str if replay or mode == "weekly"
                       else as_of.strftime("%Y-%m-%d") if as_of is not None else None),
             "week_end": key_str if mode == "weekly" else None,
             "page": page, "message": message, "lag": lag,
         }
-        _write_status(mode, payload)
-        _log(mode, f"exit={exit_code} share_last={payload['share_last']} "
-                   f"week_end={payload['week_end']} page={page or '-'}")
+        _write_status(status_mode, payload)
+        _log(status_mode, f"exit={exit_code} share_last={payload['share_last']} "
+                          f"week_end={payload['week_end']} page={page or '-'}")
 
+        if replay:
+            return exit_code
         if exit_code == 0:
             if marker:
                 marker.touch()
