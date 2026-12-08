@@ -38,17 +38,17 @@ def main() -> int:
                     help="页面把 ECharts 内联成单文件（约 1.1MB，便于发给别人）")
     args = ap.parse_args()
 
-    df = signals.build()
-    if args.date:
-        df = df.loc[: pd.Timestamp(args.date)]
-    ledger = signals.write_ledger(df)
-    print(f"台账：{ledger}（{len(df)} 行，{df.index.min().date()} ~ {df.index.max().date()}）")
+    full = signals.build()
+    # 台账始终写全量：回放只切“视图”，不能把截断后的表写回台账。
+    ledger = signals.write_ledger(full)
+    view = full.loc[: pd.Timestamp(args.date)] if args.date else full
+    print(f"台账：{ledger}（{len(full)} 行，{full.index.min().date()} ~ {full.index.max().date()}）")
 
     # 份额截止日：最后一天算得出份额变化的日子（净值日可能比份额日多一天）
-    cov = pd.to_numeric(df["coverage"], errors="coerce").fillna(0)
-    share_last = df.index[cov > 0][-1]
+    cov = pd.to_numeric(view["coverage"], errors="coerce").fillna(0)
+    share_last = view.index[cov > 0][-1]
 
-    usable = df[df["gate_ok"].fillna(False).astype(bool)]
+    usable = view[view["gate_ok"].fillna(False).astype(bool)]
     if usable.empty:
         print("ERROR：没有任何一天通过门禁，拒不生成页面", file=sys.stderr)
         return 1

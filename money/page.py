@@ -12,8 +12,8 @@
      也不得写"2026 年定期报告无此表"（该表存在，是汇金系条目转为"无需要披露"）。
 
 用法：
-  python3 scripts/render_obs_section.py                 # 最新日
-  python3 scripts/render_obs_section.py --date 2026-11-03
+  python3 -m money.page                 # 最新日
+  python3 -m money.page --date 2026-11-03
 """
 import argparse
 import json
@@ -408,31 +408,43 @@ def pct(x, d=1, sign=True):
 def stage_sentence(s):
     """一句话说明当前阶段：方向 / 力度 / 持续性 / 同步性 四维合成。"""
     w, p = s["w5"], s["prev5"]
-    if w["flow"] > 0:
+    flow = w["flow"]
+    if pd.isna(flow):
+        dirn = "净额不可用"
+    elif flow > 0:
         dirn = "净申购"
-    elif w["flow"] < 0:
+    elif flow < 0:
         dirn = "净赎回"
     else:
         dirn = "净额为零"
-    if p["flow"] and np.sign(w["flow"]) != np.sign(p["flow"]):
+    if pd.isna(flow) or pd.isna(p["flow"]):
+        chg = "缺少可比的前 5 日数据"
+    elif p["flow"] and np.sign(flow) != np.sign(p["flow"]):
         chg = "方向较前 5 个交易日反转"
-    elif abs(w["flow"]) > abs(p["flow"]):
+    elif abs(flow) > abs(p["flow"]):
         chg = "力度较前 5 个交易日增强"
-    elif abs(w["flow"]) < abs(p["flow"]):
+    elif abs(flow) < abs(p["flow"]):
         chg = "力度较前 5 个交易日减弱"
     else:
         chg = "力度与前 5 个交易日基本持平"
-    hs_txt = ("指数同期上涨 " if w["hs_chg"] > 0 else "指数同期下跌 ") + f"{abs(w['hs_chg'])*100:.2f}%"
-    same = np.sign(w["flow"]) * np.sign(w["hs_chg"]) > 0
-    sync = "资金与市场同向" if same else "资金与市场方向相反"
+    if pd.isna(flow):
+        hs_txt, sync = "资金数据不可用", "市场回应暂不判断"
+    elif pd.isna(w["hs_chg"]):
+        hs_txt, sync = "指数数据不可用", "市场回应暂不判断"
+    else:
+        hs_txt = ("指数同期上涨 " if w["hs_chg"] > 0 else "指数同期下跌 ") + f"{abs(w['hs_chg'])*100:.2f}%"
+        same = np.sign(flow) * np.sign(w["hs_chg"]) > 0
+        sync = "资金与市场同向" if same else "资金与市场方向相反"
     if pd.notna(s["pct250"]):
         lv_txt = f"日度强度落在「{s['level']}」档（250 日分位 {s['pct250']:.0f}）"
     else:
         lv_txt = f"日度强度「{s['level']}」"
     prefix = (f"（当日数据不可用，以下档位与连续段为最近有效日 {s['last_valid'].date()} 的读数）"
               if s.get("data_missing") else "")
+    flow_part = "金额不可用" if pd.isna(flow) else f"{dirn} {abs(flow):,.0f} 亿元"
+    share_part = f"{w['share']:+,.1f} 亿份" if pd.notna(w["share"]) else "份额不可用"
     return prefix + (f"近 5 个交易日（{w['d0'].month} 月 {w['d0'].day} 日—{w['d1'].month} 月 {w['d1'].day} 日），"
-            f"核心四只沪深300ETF {dirn} {abs(w['flow']):,.0f} 亿元（{w['share']:+,.1f} 亿份），{chg}；"
+            f"核心四只沪深300ETF {flow_part}（{share_part}），{chg}；"
             f"{lv_txt}；{hs_txt}，{sync}。")
 
 
@@ -787,7 +799,7 @@ details p{{margin:8px 0 0;line-height:1.8}}
 <body>
 <div class="wrap">
 
-<h2 class="sec">大资金承接观察<span class="tag">影子期 · 描述级</span></h2>
+<h2 class="sec">大资金承接观察<span class="tag">描述级 · 非信号</span></h2>
 <p class="sub">数据截止 {s['last'].date()}（T-1）｜池版本 {VERSION}｜门禁覆盖 {s['coverage']}/18｜
 信号口径：核心四只沪深300ETF（CORE4），档位与连续性取同池字段；主图为全市场视角（CORE13）</p>
 
@@ -897,8 +909,7 @@ details p{{margin:8px 0 0;line-height:1.8}}
 <b>减持下界</b>：{floor_txt}<!-- lint:ignore BOUND_MATH --><br>
 <b>失效条件</b>：份额净申赎 ≠ 汇金实际买卖（其他投资者同时申赎）；池外宽基、行业与跨境品种未覆盖，"未识别"≠"确认为零"；
 汇金系是否切换至其他工具，现有数据无法识别。<br>
-<b>影子期</b>：本节为 Phase 3 样例，由 <code>scripts/render_obs_section.py</code> 全量从数据生成，
-尚未接入正式周复盘；不写前瞻方向判断。</p>
+<b>生成</b>：本页由 <code>money/page.py</code> 从台账与本地日线生成；不写前瞻方向判断。</p>
 </details>
 
 </div>

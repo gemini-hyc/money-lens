@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ETF 份额数据逐日体检（方案 v2.1 Phase 0，只读，无侵入）。
+"""ETF 份额数据逐日体检（只读，无侵入）。
 
 逐日输出：rows / SH / SZ / 分池命中（CORE4、CORE13、POOL18）/
 fund_type 非空比例 / status，并标记已知拆分日与残缺日。
@@ -11,10 +11,10 @@ fund_type 非空比例 / status，并标记已知拆分日与残缺日。
   MISS ：交易日历上有此日但份额文件缺失
 
 用法：
-  python scripts/etf_share_health.py            # 全历史体检 + 摘要
-  python scripts/etf_share_health.py --tail 30  # 只看最近 30 行
-  python scripts/etf_share_health.py --bad      # 只列异常日
-输出：analysis/share_health/share_health_<asof>.csv
+  python -m money.health            # 全历史体检 + 摘要
+  python -m money.health --tail 30  # 只看最近 30 行
+  python -m money.health --bad      # 只列异常日
+输出：output/health/share_health_<asof>.csv
 """
 import argparse
 import sys

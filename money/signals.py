@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""大资金承接观察 · 影子模块（方案 v2.1 Phase 1，只读，不进报告）。
+"""大资金承接观察 · 信号层：份额面板 → S1~S6 → 日频台账（纯计算）。
 
 输出三套池（CORE4/CORE13/POOL18）的：
   S1 净申赎：亿份 + 折算金额（前一日净值）双列
@@ -219,6 +219,10 @@ def build() -> pd.DataFrame:
             rec[f"run_up_{pname}"], rec[f"run_dn_{pname}"] = runs[pname]
         rec["level"] = rec["level_CORE13"]
         rec["pct250"], rec["pct_full"] = rec["pct250_CORE13"], rec["pct_full_CORE13"]
+        # legacy S1 三列：同步为 CORE13 口径（2026-12-08 修）。
+        # 此前只在门禁失败分支初始化，门禁通过时从未赋值，导致台账三列 100% 为空。
+        rec["s1_share"], rec["s1_amt"], rec["rel"] = (
+            rec["s1_share_CORE13"], rec["s1_amt_CORE13"], rec["rel_CORE13"])
 
         # legacy 连续性列：沿用 CORE13（下游 report_block 口径）
         rec["run_up"], rec["run_dn"] = runs["CORE13"]

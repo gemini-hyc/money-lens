@@ -22,5 +22,7 @@ def test_page_renders_with_core_sections():
 
     assert "大资金承接观察" in html
     assert "echarts" in html
+    assert "影子期" not in html
+    assert "render_obs_section" not in html
     assert s["last"].strftime("%Y-%m-%d") <= as_of
     assert out.stat().st_size > 20_000, "页面过小，可能渲染失败"
