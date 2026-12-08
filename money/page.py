@@ -1095,7 +1095,7 @@ details p{{margin:8px 0 0;line-height:1.8}}
 组与下方图卡的对应见“对应图卡”列。</p>
 <h3 class="sub3">CORE4 四只分解</h3>
 <div class="table-wrap"><table>
-  <thead><tr><th>代码</th><th>简称</th><th>近 5 日（亿元）</th><th>近 20 日（亿元）</th><th>占 CORE4 同向合计</th></tr></thead>
+  <thead><tr><th>代码</th><th>简称</th><th>{s["win_label"]}（亿元）</th><th>近 20 日（亿元）</th><th>占 CORE4 同向合计</th></tr></thead>
   <tbody>
 {chr(10).join(f'<tr><td class="g">{r["code"][:6]}</td><td class="g">{r["name"]}</td><td class="num {"up" if pd.notna(r["w5"]) and r["w5"] > 0 else "down" if pd.notna(r["w5"]) and r["w5"] < 0 else ""}">{yi(r["w5"])}</td><td class="num dim">{yi(r["w20"])}</td><td class="num dim">{("%.0f%%" % (r["share"]*100)) if pd.notna(r["share"]) else "—"}</td></tr>' for r in s["core4_breakdown"])}
   </tbody>

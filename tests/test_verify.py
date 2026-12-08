@@ -101,3 +101,13 @@ def test_level_decay_unavailable_stays_pending():
     df.loc[idx[5:8], "level_CORE4"] = "数据不可用"
     rows = verify.evaluate_falsifiers(df, state, idx[-1])
     assert rows[1]["status"] == "pending"
+
+
+def test_seg_end_ignores_future_segment_in_replay():
+    df, idx = _df()
+    state = _state(idx, start=0)
+    # as_of 之后（idx[8]）才起新段；回放到 idx[6] 不应看到
+    df.loc[idx[8]:, "run_up_amt"] = 1
+    df.loc[idx[8]:, "run_len_amt"] = 1
+    rows = verify.evaluate_falsifiers(df.loc[:idx[6]], state, idx[6])
+    assert rows[3]["status"] == "holding"

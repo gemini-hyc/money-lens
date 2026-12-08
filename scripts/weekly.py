@@ -93,7 +93,7 @@ def main() -> int:
     print(f"页面：{out}")
     if verify_rows:
         print(f"证伪：{verify.summary(verify_rows)}")
-    print(f"{note}：{week_end.date()}｜CORE4 近 5 日 {s['w5']['flow']:+,.1f} 亿元"
+    print(f"{note}：{week_end.date()}｜CORE4 {s['win_label']} {s['w5']['flow']:+,.1f} 亿元"
           f"｜档位 {s['level']}｜连续段 {s['run_len']} 日")
     return 0
 

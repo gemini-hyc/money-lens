@@ -101,7 +101,8 @@ def render(df: pd.DataFrame, as_of, lag: int = 0, note: str = "",
     else:
         mkt = f"当日沪深300 {hs_d1*100:+.2f}% → {r.get('quad_CORE4', '—')}"
 
-    state = weekly_state if weekly_state is not None else verify.latest_week(WEEKLY_STATE_DIR)
+    state = (weekly_state if weekly_state is not None
+             else verify.previous_week(WEEKLY_STATE_DIR, as_of))
     if state:
         rows = verify.evaluate_falsifiers(df, state, as_of)
         fals = f"上周证伪（截至 {state.get('week_end')}）：{verify.summary(rows)}"

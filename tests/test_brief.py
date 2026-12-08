@@ -11,6 +11,19 @@ def _isolate_weekly_state(tmp_path, monkeypatch):
     monkeypatch.setattr(brief, "WEEKLY_STATE_DIR", tmp_path / "weekly")
 
 
+def _future_state(tmp_path):
+    import json
+    (tmp_path / "2026-12-04.json").write_text(json.dumps({
+        "schema": 2, "week_end": "2026-12-04", "week_days": 5,
+        "week_flow": 50, "seg_dir": "申购", "seg_start": "2026-12-01",
+        "falsifiers": [{"id": "flow_flip", "kind": "flow_sign", "window": 5, "threshold": 0},
+                       {"id": "level_decay", "kind": "level_run", "days": 3,
+                        "levels": ["常规"]},
+                       {"id": "reversal", "kind": "single_day_opposite", "threshold": 20},
+                       {"id": "seg_end", "kind": "seg_change"}],
+    }), encoding="utf-8")
+
+
 def _frame() -> pd.DataFrame:
     idx = pd.bdate_range("2026-10-01", periods=30)
     n = len(idx)
@@ -122,3 +135,15 @@ def test_brief_warns_observation_pool_split(monkeypatch):
     out = brief.render(df, df.index[-1], lag=1)
     assert "未登记折算：510050.SH（观察池）" in out
     assert "CORE4 指标不受影响" in out
+
+
+def test_brief_does_not_read_future_weekly_state(monkeypatch, tmp_path):
+    df = _frame()
+    _future_state(tmp_path)
+    monkeypatch.setattr(brief, "WEEKLY_STATE_DIR", tmp_path)
+    hs = pd.Series(np.linspace(3000, 3200, len(df)), index=df.index)
+    monkeypatch.setattr(brief, "_close", lambda: hs)
+
+    out = brief.render(df, df.index[-1], lag=1)
+    assert "上周证伪：未启用" in out
+    assert "2026-12-04" not in out

@@ -186,7 +186,7 @@ def evaluate_falsifiers(df: pd.DataFrame, state: dict, as_of) -> list[dict]:
                              "status": "pending", "progress": ""})
                 continue
             last = days[-1]
-            cur_dir, cur_start = _seg(df, last)
+            cur_dir, cur_start = _seg(df.loc[:last], last)
             same = (cur_dir == state.get("seg_dir")
                     and (cur_start is None and state.get("seg_start") is None
                          or cur_start is not None and state.get("seg_start") == cur_start.strftime("%Y-%m-%d")))

@@ -13,7 +13,7 @@ else
 RUN_PY  := $(VENV_PY)
 endif
 
-.PHONY: help venv install install-dev test lint fmt typecheck check daily daily-page daily-no-page weekly run-daily run-weekly selftest
+.PHONY: help venv install install-dev test lint fmt typecheck check check-deps daily daily-page daily-no-page weekly run-daily run-weekly selftest
 
 help:
 	@echo "make venv         创建虚拟环境"
@@ -53,7 +53,11 @@ fmt:
 typecheck:
 	$(RUN_PY) -m mypy .
 
-check: lint typecheck test
+check: check-deps lint typecheck test
+
+check-deps:
+	@$(RUN_PY) -m ruff --version >/dev/null 2>&1 || { echo "缺少 ruff，请先 make install-dev"; exit 1; }
+	@$(RUN_PY) -m mypy --version >/dev/null 2>&1 || { echo "缺少 mypy，请先 make install-dev"; exit 1; }
 
 daily:
 	$(RUN_PY) scripts/daily.py $(ARGS)

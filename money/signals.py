@@ -49,13 +49,15 @@ MIN_HIST = 120      # 样本 <120 日不出档位
 NEUTRAL_BAND = float(_CFG.get("report.neutral_band_yi", 1.0))  # 金额方向中性带（亿元）
 
 
-def read_panel(directory: Path, codes: list) -> pd.DataFrame:
-    """按日文件构建 代码×日期 面板。"""
+def read_panel_with_counts(directory: Path, codes: list) -> tuple[pd.DataFrame, pd.Series]:
+    """按日文件构建面板，同时返回每日源侧行数（E1：只读一次）。"""
     per: dict = {}
+    counts: dict = {}
     for fp in sorted(glob.glob(str(directory / "*/*/*.parquet"))):
         day = Path(fp).stem
-        df = pd.read_parquet(fp)
-        df = df[df["ts_code"].isin(codes)]
+        raw = pd.read_parquet(fp)
+        counts[day] = len(raw)
+        df = raw[raw["ts_code"].isin(codes)]
         valcol = "fd_share" if "fd_share" in df.columns else "unit_nav"
         for _, r in df.iterrows():
             v = r[valcol]
@@ -63,7 +65,12 @@ def read_panel(directory: Path, codes: list) -> pd.DataFrame:
                 per.setdefault(r["ts_code"], {})[day] = float(v)
     panel = pd.DataFrame(per)
     panel.index = pd.to_datetime(panel.index)
-    return panel.sort_index()
+    return panel.sort_index(), pd.Series(counts)
+
+
+def read_panel(directory: Path, codes: list) -> pd.DataFrame:
+    """按日文件构建 代码×日期 面板（兼容旧调用）。"""
+    return read_panel_with_counts(directory, codes)[0]
 
 
 def apply_split_restore(panel: pd.DataFrame) -> pd.DataFrame:
@@ -169,15 +176,9 @@ def build() -> pd.DataFrame:
     issues = validate_split_events(SPLIT_EVENTS, set(codes))
     if issues:
         raise ValueError("SPLIT_EVENTS 配置错误：" + "；".join(issues))
-    raw_sh = read_panel(SHARE_DIR, codes) / 1e4  # 亿份，未还原
+    raw_sh, n_rows = read_panel_with_counts(SHARE_DIR, codes)
+    raw_sh = raw_sh / 1e4  # 亿份，未还原
     sh = apply_split_restore(raw_sh)
-
-    # 每日源侧行数（门禁用）：从原始文件行数取
-    rows = {}
-    for fp in sorted(glob.glob(str(SHARE_DIR / "*/*/*.parquet"))):
-        df = pd.read_parquet(fp, columns=["ts_code"])
-        rows[Path(fp).stem] = len(df)
-    n_rows = pd.Series(rows)
     n_rows.index = pd.to_datetime(n_rows.index)
     sh = sh.reindex(sh.index.union(n_rows.index)).sort_index()  # 含池内命中为0的残缺日
 
