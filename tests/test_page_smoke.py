@@ -29,6 +29,7 @@ def test_page_renders_with_core_sections(tmp_path, monkeypatch):
     assert "行序不同" not in html
     assert "影子期" not in html
     assert "render_obs_section" not in html
+    assert "检测到未登记折算：nan" not in html
     assert s["last"].strftime("%Y-%m-%d") <= as_of
     assert out.name.startswith("大资金承接观察-周报-")
     assert (page.OUT_DIR / "weekly" / "latest.html").exists()

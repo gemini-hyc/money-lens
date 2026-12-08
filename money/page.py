@@ -250,6 +250,10 @@ def build_stats(df, c4, c13, hs):
     s["hs_now"] = float(hs[last])
     s["gate_ok"] = bool(r["gate_ok"])
     s["coverage"] = int(r["coverage"])
+    # 取最新日而非 last_valid：CORE4 命中折算时最新日 gate_ok=False，
+    # 若取 last_valid 会把警告吞掉。
+    _sp_raw = df.loc[s["last"]].get("split_suspect")
+    s["split_suspect"] = "" if pd.isna(_sp_raw) else str(_sp_raw)
 
     # 同池字段（CORE4）
     s["level"] = r["level_CORE4"]
@@ -817,6 +821,16 @@ def build_html(s, state, charts, kind="周报"):
     fals = "".join(f"<li>{x}</li>" for x in falsifiers(s))
     gate_note = ("" if s["gate_ok"] else
                  '<p class="warn">当日门禁未通过（观察池覆盖 %d/18），本节流量字段为空，仅作状态记录。</p>' % s["coverage"])
+    if s.get("split_suspect"):
+        _sp = s["split_suspect"].split("|")
+        _core = any(c in POOLS["CORE4"] for c in _sp)
+        _cls = "warn" if _core else "cap"
+        _style = "" if _core else ' style="color:#b45309"'
+        _txt = ("检测到未登记折算：%s。相关流量在桥接区间整段停出，补 SPLIT_EVENTS 后重跑。"
+                % "、".join(_sp)) if _core else (
+                "检测到未登记折算：%s。该只已从观察池剔除，CORE4 不受影响，待核验。"
+                % "、".join(_sp))
+        gate_note += f'<p class="{_cls}"{_style}>{_txt}</p>'
 
     # 结构层图墙：卡片与"峰值→最新"回落全部由数据生成，不手写数字
     # 标签按截面年份动态生成（2025 截面写 2025 年初，基数日明示），避免历史回放出现"2026 年初 +0%"

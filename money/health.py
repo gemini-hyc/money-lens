@@ -24,10 +24,13 @@ import pandas as pd
 
 from config import Config
 from config.pools import POOLS, SPLIT_EVENTS, GATE, VERSION
+from money.conversions import detect_conversions, load_benchmarks
+from money.signals import read_panel
 
 _CFG = Config.instance()
 SHARE_DIR = _CFG.share_dir
 IDX_DIR = _CFG.index_daily_dir
+NAV_DIR = _CFG.nav_dir
 CAL_INDEX = str(_CFG.get("report.calendar_index", "000985.CSI"))  # 交易日历来源
 OUT_DIR = _CFG.health_dir
 
@@ -89,6 +92,20 @@ def main():
                          index=missing)
         rep = pd.concat([rep, m]).sort_index()
 
+    # 折算候选：已登记事件只做复核；未登记事件把整段桥接日标为 SPLIT?
+    codes = POOLS["POOL18"]
+    cands = detect_conversions(read_panel(SHARE_DIR, codes) / 1e4,
+                               read_panel(NAV_DIR, codes),
+                               load_benchmarks(codes, IDX_DIR))
+    rep["split_code"] = ""
+    rep["split_registered"] = False
+    for c in cands:
+        mask = (rep.index >= c.bridge_start) & (rep.index <= c.bridge_end)
+        rep.loc[mask, "split_code"] = c.code
+        rep.loc[mask, "split_registered"] = c.registered
+        if not c.registered:
+            rep.loc[mask & rep["status"].isin(["OK", "WARN"]), "status"] = "SPLIT?"
+
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     asof = rep.index.max().strftime("%Y%m%d")
     out = OUT_DIR / f"share_health_{asof}.csv"
@@ -96,7 +113,7 @@ def main():
 
     view = rep
     if args.bad:
-        view = rep[rep["status"].isin(["BAD", "MISS", "SPLIT"])]
+        view = rep[rep["status"].isin(["BAD", "MISS", "SPLIT", "SPLIT?"])]
     elif args.tail:
         view = rep.tail(args.tail)
 
@@ -109,11 +126,21 @@ def main():
         print("(无匹配行)")
 
     print("\n—— 摘要 ——")
-    for s in ["OK", "WARN", "BAD", "MISS", "SPLIT"]:
+    for s in ["OK", "WARN", "BAD", "MISS", "SPLIT", "SPLIT?"]:
         n = int((rep["status"] == s).sum())
         if n:
             print(f"  {s}: {n} 日")
-    bad_days = rep[rep["status"].isin(["BAD", "MISS"])]
+    print("\n—— 折算候选 ——")
+    for c in cands:
+        print(f"  {c.code}  nav {c.nav_date.date()}  share {c.share_date.date()}  "
+              f"bridge {c.bridge_start.date()}~{c.bridge_end.date()}  "
+              f"share {c.share_log:+.3f}  excess {c.excess_nav_log:+.3f}  "
+              f"residual {c.residual:+.3f}  {c.confidence}  "
+              f"{'REGISTERED' if c.registered else 'UNREGISTERED'}")
+    print(f"  合计 {len(cands)}｜已登记 {sum(c.registered for c in cands)}｜"
+          f"未登记 {sum(not c.registered for c in cands)}")
+
+    bad_days = rep[rep["status"].isin(["BAD", "MISS", "SPLIT?"])]
     if len(bad_days):
         print("\n异常日明细（最近 10 条）：")
         print(bad_days.tail(10)[["rows", "SH", "SZ", "hit_CORE4",

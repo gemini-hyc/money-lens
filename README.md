@@ -86,7 +86,7 @@ open output/pages/weekly/latest.html
 | 回看某一天 | `make daily ARGS='--date 2026-11-03'`（只把视图切到该日，台账仍写全量） |
 | 只更新数据不生成页面 | `make daily`（默认就是只出 brief） |
 | 看某一天的文字版报告块 | `python -m money.signals --date 2026-12-04` |
-| 份额数据体检 | `python -m money.health --tail 30` / `--bad`（`WARN` 是常态：fund_type 覆盖 50–90%，不影响流量；只有 `BAD`/`MISS` 要处理） |
+| 份额数据体检 | `python -m money.health --tail 30` / `--bad`（`WARN` 是常态；`BAD/MISS` 要处理；未登记折算标 `SPLIT?`） |
 | 怀疑信号算错 | `make selftest`（7 项，必须全 PASS） |
 
 ### 页面怎么读（六段，按顺序）

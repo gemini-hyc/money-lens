@@ -35,6 +35,7 @@ import pandas as pd
 
 from config import Config
 from config.pools import POOLS, SPLIT_EVENTS, GATE, VERSION
+from money.conversions import detect_conversions, load_benchmarks, validate_split_events
 
 _CFG = Config.instance()
 SHARE_DIR = _CFG.share_dir
@@ -165,7 +166,11 @@ def amount_run_series(amounts: pd.Series, band: float) -> pd.DataFrame:
 def build() -> pd.DataFrame:
     """构建全历史日度信号表。门禁走 GATE（见 apply_gate），n_rows 仅留诊断。"""
     codes = POOLS["POOL18"]
-    sh = apply_split_restore(read_panel(SHARE_DIR, codes) / 1e4)  # 亿份
+    issues = validate_split_events(SPLIT_EVENTS, set(codes))
+    if issues:
+        raise ValueError("SPLIT_EVENTS 配置错误：" + "；".join(issues))
+    raw_sh = read_panel(SHARE_DIR, codes) / 1e4  # 亿份，未还原
+    sh = apply_split_restore(raw_sh)
 
     # 每日源侧行数（门禁用）：从原始文件行数取
     rows = {}
@@ -176,7 +181,8 @@ def build() -> pd.DataFrame:
     n_rows.index = pd.to_datetime(n_rows.index)
     sh = sh.reindex(sh.index.union(n_rows.index)).sort_index()  # 含池内命中为0的残缺日
 
-    nv = read_panel(NAV_DIR, codes)
+    raw_nv = read_panel(NAV_DIR, codes)
+    nv = raw_nv.copy()
     # 净值口径还原：事件净值切换日前 ÷factor（保持 份额×净值 恒等）。
     # 注意用 nav_adjust_date（净值单位切换日），不是 share_jump_date——
     # 159922 两者差 3 个自然日（11-29 vs 12-02，隔周末）。
@@ -195,15 +201,28 @@ def build() -> pd.DataFrame:
     c300 = pd.Series(idx300["close"].values,
                      index=pd.to_datetime(idx300["trade_date"].astype(str)))
 
+    # 未登记折算：只停 [bridge_start, bridge_end] 整段；已登记事件交给 apply_split_restore。
+    _bench = load_benchmarks(codes, IDX_DIR)
+    _split = [x for x in detect_conversions(raw_sh, raw_nv, _bench) if not x.registered]
+    split_by_day: dict = {}
+    for cand in _split:
+        for d in sh.index[(sh.index >= cand.bridge_start) & (sh.index <= cand.bridge_end)]:
+            split_by_day.setdefault(d, set()).add(cand.code)
+
     recs = []
     runs = {"CORE4": [0, 0], "CORE13": [0, 0]}   # 逐池连续计数 [净申购日, 净赎回日]
     for i, day in enumerate(sh.index):
         dsh = sh.loc[day] - (sh.iloc[i - 1] if i > 0 else np.nan)
+        suspects = sorted(split_by_day.get(day, set()))
+        for sc in suspects:
+            if sc in dsh.index:
+                dsh[sc] = np.nan
         gate_ok, missing = apply_gate(dsh) if i > 0 else (False, list(POOLS["POOL18"]))
         damt = dsh * nav_prev.loc[day]
         cov = int(dsh.notna().sum())
         rec = {"date": day, "gate_ok": gate_ok, "coverage": cov,
-               "n_rows": int(n_rows.get(day, 0)), "missing": missing}
+               "n_rows": int(n_rows.get(day, 0)), "missing": missing,
+               "split_suspect": "|".join(suspects)}
         if not gate_ok or i == 0:
             rec.update({k: np.nan for k in
                         ["s1_share", "s1_amt", "rel", "pct250", "pct_full",
@@ -276,6 +295,8 @@ def build() -> pd.DataFrame:
                 rel_run = float(rel_p)  # type: ignore[arg-type]  # pd.notna 已保证有值
                 runs[pname][0] = runs[pname][0] + 1 if rel_run > 0 else 0
                 runs[pname][1] = runs[pname][1] + 1 if rel_run < 0 else 0
+            else:
+                runs[pname] = [0, 0]       # 该池缺只/停出，连续性中断
             rec[f"run_up_{pname}"], rec[f"run_dn_{pname}"] = runs[pname]
         rec["level"] = rec["level_CORE13"]
         rec["pct250"], rec["pct_full"] = rec["pct250_CORE13"], rec["pct_full_CORE13"]
