@@ -144,6 +144,17 @@ def main(argv: list[str] | None = None) -> int:
             _log(mode, "skip locked")
             return 0
 
+        # 日报只在交易日跑；节假日由日历判断，不依赖 launchd 的 Mon-Fri
+        if mode == "daily" and not args.date:
+            trade_days = {pd.Timestamp(d).normalize() for d in freshness.index_trade_dates()}
+            today = pd.Timestamp.today().normalize()
+            if trade_days and today not in trade_days:
+                payload = {"ts": _now(), "mode": mode, "exit": 0,
+                           "skipped": "non-trading", "message": "非交易日"}
+                _write_status(mode, payload)
+                _log(mode, "skip non-trading")
+                return 0
+
         # 幂等键：日报用最新份额日；周报用 week_end
         if mode == "weekly":
             if args.date:
