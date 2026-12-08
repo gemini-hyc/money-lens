@@ -62,3 +62,31 @@ def test_brief_strong_signal_adds_page_hint(monkeypatch):
     out = brief.render(df, df.index[-1], lag=1)
     assert "强信号" in out
     assert "--page" in out
+
+
+def test_brief_neutral_uses_current_run_not_w5(monkeypatch):
+    df = _frame()
+    # 当前段只有 2 日（1 申购 + 1 中性），但近 5 日没有中性日；
+    # 旧实现会按 w5 算出 0 中性，和“连续段 2 日”打架。
+    df["dir_amt_CORE4"] = 1
+    df["run_up_amt"] = 1
+    df["run_dn_amt"] = 0
+    df["run_len_amt"] = 2
+    df["neutral_days"] = 1
+    hs = pd.Series(np.linspace(3000, 3200, len(df)), index=df.index)
+    monkeypatch.setattr(brief, "_close", lambda: hs)
+
+    out = brief.render(df, df.index[-1], lag=1)
+    assert "连续段 2 日（1 申购 + 1 中性）" in out
+
+
+def test_brief_market_line_uses_daily_index_move(monkeypatch):
+    df = _frame()
+    hs = pd.Series(900.0, index=df.index)
+    hs.iloc[-2] = 950.0
+    hs.iloc[-1] = 1000.0
+    monkeypatch.setattr(brief, "_close", lambda: hs)
+
+    out = brief.render(df, df.index[-1], lag=1)
+    assert "当日沪深300 +5.26%" in out
+    assert "+11.11%" not in out

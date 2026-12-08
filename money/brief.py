@@ -46,14 +46,10 @@ def render(df: pd.DataFrame, as_of, lag: int = 0, note: str = "",
     w20 = valid[-20:]
     amt5 = view.loc[w5, "s1_amt_CORE4"]
     amt20 = view.loc[w20, "s1_amt_CORE4"]
-    if "dir_amt_CORE4" in view.columns:
-        d5 = view.loc[w5, "dir_amt_CORE4"]
-        neutral = int((d5 == 0).sum())
-    else:
-        neutral = 0
+    neutral = int(r.get("neutral_days") or 0)
     hs = _close()
-    prev = [d for d in hs.index if d < w5[0]]
-    hs_chg = float(hs[last] / hs[prev[-1]] - 1) if prev and last in hs.index else float("nan")
+    prev = [d for d in hs.index if d < last]
+    hs_d1 = float(hs[last] / hs[prev[-1]] - 1) if prev and last in hs.index else float("nan")
 
     pct = r.get("pct250_CORE4")
     level = r.get("level_CORE4", "—")
@@ -80,10 +76,10 @@ def render(df: pd.DataFrame, as_of, lag: int = 0, note: str = "",
     top = sorted(top, key=lambda x: abs(x[1]), reverse=True)[:3]
     top_txt = "、".join(f"{c[:6]} {_amt(v)}（{_pool_tag(c)}）" for c, v in top) or "—"
 
-    if pd.isna(hs_chg):
-        mkt = "指数数据不可用 → 市场回应暂不判断"
+    if pd.isna(hs_d1):
+        mkt = "当日指数数据不可用 → 市场回应暂不判断"
     else:
-        mkt = f"沪深300 {hs_chg*100:+.2f}% → {r.get('quad_CORE4', '—')}"
+        mkt = f"当日沪深300 {hs_d1*100:+.2f}% → {r.get('quad_CORE4', '—')}"
 
     if weekly_state is None:
         fals = "上周证伪：未启用（C3 后接入）"

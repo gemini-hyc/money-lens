@@ -697,7 +697,7 @@ def falsifiers(s):
 
 # ---------------------------------------------------------------- HTML
 
-def build_html(s, state, charts):
+def build_html(s, state, charts, kind="周报"):
     # 注：s["df"]/["c4"]/["c13"]/["hs"] 在此函数内不再直接使用（全部经 s[...] 取值），
     # 2026-11-05 删除无用解包，避免"看起来用了原始序列"的误导。
     # 锚点块按实际可用锚点生成（历史截面只展示截面日之前的锚点；占比不可得写"—"）
@@ -938,7 +938,7 @@ details p{{margin:8px 0 0;line-height:1.8}}
 信号口径：核心四只沪深300ETF（CORE4），档位与连续性取同池字段；主图为全市场视角（CORE13）</p>
 
 <div class="lead">
-{week_sentence(s).rstrip()}
+{week_sentence(s).rstrip() if kind == "周报" else stage_sentence(s).rstrip()}
 <span class="chg">{change_sentence(s, state)}</span>
 </div>
 {gate_note}
@@ -1232,7 +1232,7 @@ W.forEach(function (g, i) {{
 echarts.connect('wall');
 
 window.addEventListener('resize', function () {{
-  c1.resize(); c2.resize();
+  c1.resize(); c2.resize(); cB.resize();
   gcharts.forEach(function (c) {{ c.resize(); }});
 }});
 </script>
@@ -1294,7 +1294,7 @@ def render(as_of=None, write_state=True, inline_assets=False, kind="周报"):
         except Exception:
             state = None
 
-    html = build_html(s, state, charts)
+    html = build_html(s, state, charts, kind=kind)
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     if inline_assets:
         html = _inline_echarts(html)

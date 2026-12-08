@@ -32,4 +32,10 @@ def test_page_renders_with_core_sections(tmp_path, monkeypatch):
     assert s["last"].strftime("%Y-%m-%d") <= as_of
     assert out.name.startswith("大资金承接观察-周报-")
     assert (page.OUT_DIR / "weekly" / "latest.html").exists()
+    assert "cB.resize()" in html
+
+    daily_out, _ = page.render(as_of, write_state=False, kind="日报")
+    daily_html = daily_out.read_text(encoding="utf-8")
+    assert "最新交易日" in daily_html
+    assert daily_out.name.startswith("大资金承接观察-日报-")
     assert out.stat().st_size > 20_000, "页面过小，可能渲染失败"
