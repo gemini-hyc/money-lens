@@ -1,0 +1,64 @@
+"""日报 brief：6–8 行、先单日、带金额前三与强信号提示。"""
+import numpy as np
+import pandas as pd
+
+from money import brief
+
+
+def _frame() -> pd.DataFrame:
+    idx = pd.bdate_range("2026-10-01", periods=30)
+    n = len(idx)
+    df = pd.DataFrame(
+        {
+            "gate_ok": True,
+            "coverage": 18,
+            "s1_amt_CORE4": [10.0] * (n - 1) + [153.6],
+            "s1_share_CORE4": [1.0] * n,
+            "pct250_CORE4": 94.0,
+            "level_CORE4": "强净申购",
+            "quad_CORE4": "申购×跌（逆势）",
+            "dir_amt_CORE4": [1] * n,
+            "run_up_amt": 3,
+            "run_dn_amt": 0,
+            "run_len_amt": 4,
+            "neutral_days": 1,
+            "alerts_valid": False,
+        },
+        index=idx,
+    )
+    for code in ("510300.SH", "510310.SH", "510330.SH", "159919.SZ", "588080.SH"):
+        df[f"amt_{code}"] = 0.0
+    df.loc[idx[-1], "amt_510300.SH"] = 91.0
+    df.loc[idx[-1], "amt_510310.SH"] = 67.0
+    df.loc[idx[-1], "amt_588080.SH"] = 66.0
+    df.loc[idx[-1], "amt_510330.SH"] = -1.0
+    return df
+
+
+def test_brief_is_six_to_eight_lines_and_starts_with_latest(monkeypatch):
+    df = _frame()
+    hs = pd.Series(np.linspace(3000, 3200, len(df)), index=df.index)
+    monkeypatch.setattr(brief, "_close", lambda: hs)
+
+    out = brief.render(df, df.index[-1], lag=1)
+    lines = out.splitlines()
+
+    assert 6 <= len(lines) <= 8
+    assert lines[0].startswith("大资金承接观察")
+    assert "最新单日" in lines[1]
+    assert "153" in lines[1]
+    assert "当日金额前三" in out
+    assert "510300" in out and "CORE4" in out
+    assert "588080" in out and "CORE13" in out
+    assert "上周证伪：未启用" in out
+    assert "nan" not in out.lower()
+
+
+def test_brief_strong_signal_adds_page_hint(monkeypatch):
+    df = _frame()
+    hs = pd.Series(np.linspace(3000, 3200, len(df)), index=df.index)
+    monkeypatch.setattr(brief, "_close", lambda: hs)
+
+    out = brief.render(df, df.index[-1], lag=1)
+    assert "强信号" in out
+    assert "--page" in out

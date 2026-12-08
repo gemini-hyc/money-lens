@@ -1,7 +1,7 @@
 # 大资金承接观察
 
 跟踪汇金系/类平准资金在宽基 ETF 上的申赎行为：CORE4（4 只沪深300）为主线，
-CORE13 作敏感度对照，POOL18 作结构对照。产出一张可阅读的产品页 + 一份可复算的日频台账。
+CORE13 作敏感度对照，POOL18 作结构对照。产出日更 brief、周报产品页 + 一份可复算的日频台账。
 
 > 本仓自 `market-lens` 拆分而来（基准提交 `2016078`）。拆分理由：日报线后续要大改，
 > 而这条线的口径已经收敛、还要交付给外部读者，需要一个不会被频繁改动的环境。
@@ -31,7 +31,8 @@ python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements-dev.txt
 
 make selftest     # 信号层 7 项自检（拆分还原/门禁/双向档位/同池一致性）
-make daily        # 重算台账 → 生成产品页 → 打印摘要
+make daily        # 重算台账 + 6–8 行 brief（默认不出 HTML）
+make weekly       # 生成上一完整周的单文件周报
 make check        # ruff + mypy + pytest
 ```
 
@@ -49,32 +50,50 @@ make check        # ruff + mypy + pytest
 cd ~/quant/money-lens && make daily
 ```
 
-输出三样东西：台账 `output/big_money_daily.csv`、页面
-`output/pages/大资金承接观察-周报节选-YYYYMMDD.html`、屏幕上 5 行摘要。
+输出：台账 `output/big_money_daily.csv` + 屏幕上 6–8 行 brief。
+brief 先写最新单日，再写近 5 日 / 20 日；工作日在手机/终端看这一段即可。
 
-打开页面（`file://` 直接双击即可，图表已本地化，不需要联网）：
+### 每周一次
+
+周报覆盖“上周一至上周五”，因周五份额要等下周一 21:30 才落地，
+默认在**下周一 22:30 之后**生成：
 
 ```bash
-open output/pages/大资金承接观察-周报节选-$(date +%Y%m%d).html
+cd ~/quant/money-lens && make weekly
 ```
+
+输出单文件（ECharts 已内联，约 1.1MB）：
+`output/pages/大资金承接观察-周报-YYYYMMDD.html`（`YYYYMMDD` = 上周五），
+稳定入口 `output/pages/weekly/latest.html`。
+
+打开：
+
+```bash
+open output/pages/weekly/latest.html
+```
+
+需要“HTML + assets/”两份东西时：`make weekly ARGS=--external-assets`。
+当日临时想看完整页：`make daily-page`。
 
 ### 常见场景
 
 | 想做什么 | 命令 |
 |---|---|
-| 每天看一眼 | `make daily` |
-| 发给别人 / 投稿 | `make daily ARGS=--inline`（单文件 1.1MB，图表内嵌） |
-| 回看某一天 | `make daily ARGS='--date 2026-11-03'`（不写状态文件） |
-| 只更新数据不生成页面 | `make daily ARGS=--no-page` |
+| 每天看一眼 | `make daily`（6–8 行 brief，不出 HTML） |
+| 看本周完整页 | `make weekly`（默认单文件 1.1MB） |
+| 临时看当日完整页 | `make daily-page` |
+| 发给别人 / 投稿 | `make weekly`（默认已内联；外链模式加 `ARGS=--external-assets`） |
+| 回看某一天 | `make daily ARGS='--date 2026-11-03'`（只把视图切到该日，台账仍写全量） |
+| 只更新数据不生成页面 | `make daily`（默认就是只出 brief） |
 | 看某一天的文字版报告块 | `python -m money.signals --date 2026-12-04` |
 | 份额数据体检 | `python -m money.health --tail 30` / `--bad`（`WARN` 是常态：fund_type 覆盖 50–90%，不影响流量；只有 `BAD`/`MISS` 要处理） |
 | 怀疑信号算错 | `make selftest`（7 项，必须全 PASS） |
 
 ### 页面怎么读（六段，按顺序）
 
-1. **顶部结论段 + 主图**：结论段给"近 5 日净额 / 档位 / 指数对照"；主图是中证全指 × CORE13 份额 × 红利对照，看钱进钱出的形状
-2. **节奏层**：近 5 / 20 日净额、档位分位、连续性 —— "多强、多久"
-3. **结构层**：分组卡片 + 两年轨迹 —— "钱落在哪个指数"
+1. **顶部结论段 + 主图**：周报先写"本周合计 + 周内最大单日 + 收官日"；主图是中证全指 × CORE13 份额 × 红利对照
+2. **节奏层**：5 张 KPI（最新单日 / 近 5 日 / 近 20 日 / 档位 / 连续段）+ 近 60 日每日净申赎柱图 —— "最新一天多强、这一段多久"
+3. **结构层**：分组表格（含对应图卡）+ 两年轨迹 —— "钱落在哪个指数"
 4. **市场回应**：沪深300 区间涨跌 vs CORE4 资金方向 —— "市场有没有接住"
 5. **下次验证**：上期判断是否兑现 + 本期证伪条件
 6. **参照与边界**：年内高低点、披露锚点、减持下界、失效条件
@@ -117,10 +136,10 @@ tests/           纯单测 4 组 + 1 个真实数据冒烟
    上涨家数占比、涨停/跌停家数那套口径留在 market-lens，本仓**故意不复制**
    （复制会形成两套并行的宽度口径）。判断因此从"广度是否修复"降级为
    "指数是否响应"，这是能力边界，不是省略。
-2. **页面是"HTML + assets/"两份东西，不是单文件**。图表库 ECharts 已随仓库分发到
-   `money/assets/`，渲染时拷到 `output/pages/assets/`，**完全离线可用**。
-   代价是单独把 HTML 发给别人会丢图 —— 要单文件分发时，再把 JS 内联进 HTML。
+2. **周报默认是单文件，不是“HTML + assets/”两份东西**。`make weekly` 会把 ECharts
+   内联进 HTML（约 1.1MB），转发、预览器、公众号编辑器里都能直接出图。
+   需要外链模式时用 `--external-assets`，此时才依赖 `output/pages/assets/`。
 3. **`ledger.csv` 是重建件**。原取证目录被整体 gitignore 且本地已丢失，
    当前数值来自配置与文档回溯，逐只明细缺失。详见 `data/evidence/README.md`。
 4. **v0.1 手动运行**。调度宿主（launchd / openclaw）尚未统一，暂不接定时任务；
-   `scripts/daily.py` 就是将来定时器要调用的同一个入口，接调度时不需要改代码。
+   `scripts/daily.py` / `scripts/weekly.py` 就是将来定时器要调用的同一个入口，接调度时不需要改代码。

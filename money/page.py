@@ -151,6 +151,15 @@ SHORT = {  # 结构层明细用的极简名（只写指数，不编造管理人�
     "563300.SH": "中证2000", "510880.SH": "红利", "512890.SH": "红利低波",
 }
 
+# 结构表行 → 下方图卡的对应关系（替代“表 5 行、图 8 卡、行序不同”的长段解释）
+CARD_MAP = {
+    "沪深300": "沪深300（CORE4）",
+    "上证50 / 上证180": "上证50、上证180",
+    "中证500 / 中证1000": "中证500、中证1000",
+    "创业板 / 科创50": "创业板、科创50",
+    "其他观察（身份未确认）": "中证2000（红利仅表内）",
+}
+
 
 # ---------------------------------------------------------------- 数据
 
@@ -195,17 +204,34 @@ def window(s, n):
     analysis/breadth.py，本仓不持有该口径；这里只用指数与资金两类本仓可自证的量。
     """
     days = list(s["valid_days"][-n:])
-    flow = s["df"].loc[days, "s1_amt_CORE4"].sum()
+    amt = s["df"].loc[days, "s1_amt_CORE4"]
+    flow = amt.sum()
     share = s["df"].loc[days, "s1_share_CORE4"].sum()
     d0, d1 = days[0], days[-1]
     prev = [d for d in s["hs"].index if d < d0]
     base = prev[-1] if prev else None
     hs_chg = float(s["hs"][d1] / s["hs"][base] - 1) if base is not None else np.nan
+    if len(amt.dropna()):
+        amt_max, amt_min = float(amt.max()), float(amt.min())
+        amt_max_day, amt_min_day = amt.idxmax(), amt.idxmin()
+    else:
+        amt_max = amt_min = np.nan
+        amt_max_day = amt_min_day = None
+    if "dir_amt_CORE4" in s["df"].columns:
+        d = s["df"].loc[days, "dir_amt_CORE4"]
+        up_amt, dn_amt = int((d > 0).sum()), int((d < 0).sum())
+        neut = int((d == 0).sum())
+    else:
+        up_amt, dn_amt = int((amt > 0).sum()), int((amt < 0).sum())
+        neut = 0
     return {
         "days": days, "n": len(days), "d0": d0, "d1": d1,
         "flow": float(flow), "share": float(share), "hs_chg": hs_chg,
-        "up_days": int((s["df"].loc[days, "s1_amt_CORE4"] > 0).sum()),
-        "dn_days": int((s["df"].loc[days, "s1_amt_CORE4"] < 0).sum()),
+        "up_days": int((amt > 0).sum()),
+        "dn_days": int((amt < 0).sum()),
+        "up_days_amt": up_amt, "dn_days_amt": dn_amt, "neutral_days": neut,
+        "amt_max": amt_max, "amt_max_day": amt_max_day,
+        "amt_min": amt_min, "amt_min_day": amt_min_day,
     }
 
 
@@ -228,8 +254,26 @@ def build_stats(df, c4, c13, hs):
     # 同池字段（CORE4）
     s["level"] = r["level_CORE4"]
     s["pct250"] = r["pct250_CORE4"]
-    s["run_up"] = int(r["run_up_CORE4"]) if pd.notna(r["run_up_CORE4"]) else 0
-    s["run_dn"] = int(r["run_dn_CORE4"]) if pd.notna(r["run_dn_CORE4"]) else 0
+    # 方向与连续性：优先金额口径（C0.3）；旧台账没有 *_amt 列时退回份额口径
+    if "run_up_amt" in df.columns:
+        s["run_up"] = int(r["run_up_amt"]) if pd.notna(r["run_up_amt"]) else 0
+        s["run_dn"] = int(r["run_dn_amt"]) if pd.notna(r["run_dn_amt"]) else 0
+        s["run_len"] = int(r["run_len_amt"]) if pd.notna(r["run_len_amt"]) else 0
+        s["neutral_days"] = int(r["neutral_days"]) if pd.notna(r["neutral_days"]) else 0
+    else:
+        s["run_up"] = int(r["run_up_CORE4"]) if pd.notna(r["run_up_CORE4"]) else 0
+        s["run_dn"] = int(r["run_dn_CORE4"]) if pd.notna(r["run_dn_CORE4"]) else 0
+        s["run_len"] = s["run_up"] + s["run_dn"]
+        s["neutral_days"] = 0
+
+    # 最新单日（C0.1）：顶部结论先写它，避免被 5 日累计淹没
+    s["d1"] = {
+        "date": s["last_valid"],
+        "amt": float(r["s1_amt_CORE4"]) if pd.notna(r["s1_amt_CORE4"]) else np.nan,
+        "share": float(r["s1_share_CORE4"]) if pd.notna(r["s1_share_CORE4"]) else np.nan,
+        "pct": float(r["pct250_CORE4"]) if pd.notna(r["pct250_CORE4"]) else np.nan,
+        "level": r["level_CORE4"],
+    }
 
     s["w5"] = window(s, 5)
     s["w20"] = window(s, 20)
@@ -237,11 +281,15 @@ def build_stats(df, c4, c13, hs):
                          "hs": hs,
                          "valid_days": [d for d in s["valid_days"] if d < s["w5"]["d0"]]}, 5)
 
-    # 当前连买/连卖段
+    # 当前连买/连卖段：金额口径优先，起点用“段首日”（run_len_amt == 1）
     base_day = s["last_valid"]
     if s["run_up"] > 0:
         s["seg_dir"] = "申购"
-        s["seg_start"] = list(df.index[df["run_up_CORE4"] == 1])[-1] if (df["run_up_CORE4"] == 1).any() else base_day
+        if "run_len_amt" in df.columns:
+            starts = df.index[(df["run_up_amt"] == 1) & (df["run_len_amt"] == 1)]
+        else:
+            starts = df.index[df["run_up_CORE4"] == 1]
+        s["seg_start"] = list(starts)[-1] if len(starts) else base_day
         pre = [d for d in c4.index if d < s["seg_start"]]
         s["seg_base"] = pre[-1] if pre else s["seg_start"]
         s["seg_c4"] = float(c4[base_day] - c4[s["seg_base"]])
@@ -249,7 +297,11 @@ def build_stats(df, c4, c13, hs):
         s["seg_hs"] = float(hs[base_day] / hs[s["seg_base"]] - 1)
     elif s["run_dn"] > 0:
         s["seg_dir"] = "赎回"
-        s["seg_start"] = list(df.index[df["run_dn_CORE4"] == 1])[-1] if (df["run_dn_CORE4"] == 1).any() else base_day
+        if "run_len_amt" in df.columns:
+            starts = df.index[(df["run_dn_amt"] == 1) & (df["run_len_amt"] == 1)]
+        else:
+            starts = df.index[df["run_dn_CORE4"] == 1]
+        s["seg_start"] = list(starts)[-1] if len(starts) else base_day
         pre = [d for d in c4.index if d < s["seg_start"]]
         s["seg_base"] = pre[-1] if pre else s["seg_start"]
         s["seg_c4"] = float(c4[base_day] - c4[s["seg_base"]])
@@ -330,6 +382,18 @@ def _arr(ser, nd=1):
     return out
 
 
+def build_flow_bars(df: pd.DataFrame, hs: pd.Series, last, n: int = 60) -> dict:
+    """近 n 个交易日的 CORE4 每日净申赎 + 沪深300（C0.2）。"""
+    d = df.loc[:last].tail(n)
+    return {
+        "d": [x.strftime("%Y-%m-%d") for x in d.index],
+        "amt": _arr(d["s1_amt_CORE4"], 1),
+        "share": _arr(d["s1_share_CORE4"], 2),
+        "pct": _arr(d["pct250_CORE4"], 1),
+        "hs": _arr(hs.reindex(d.index), 1),
+    }
+
+
 def build_charts(s, sh, closes):
     """主图（《全市场观察图》形态）与结构层图墙（《宽基分组观察图》形态）的数据。
 
@@ -394,7 +458,7 @@ def build_charts(s, sh, closes):
             "chg0": (now / y0 - 1) if y0 and np.isfinite(y0) and y0 > 0 else np.nan,
             "drop": (now / pk - 1) if pk and np.isfinite(pk) and pk > 0 else np.nan,
         })
-    return {"main": main, "wall": wall}
+    return {"main": main, "wall": wall, "bars": build_flow_bars(s["df"], s["hs"], last)}
 
 
 # ---------------------------------------------------------------- 文字（全部分支生成）
@@ -405,10 +469,46 @@ def pct(x, d=1, sign=True):
     return f"{x*100:+.{d}f}%" if sign else f"{x*100:.{d}f}%"
 
 
+def _amt(x) -> str:
+    """金额显示：保留 1 位小数，避免 -0 / +0。"""
+    if pd.isna(x):
+        return "—"
+    return f"{x:+,.1f}"
+
+
+def _abs_amt(x) -> str:
+    if pd.isna(x):
+        return "—"
+    return f"{abs(x):,.1f}"
+
+
+def _md(ts) -> str:
+    return f"{ts.month} 月 {ts.day} 日" if ts is not None else "—"
+
+
+def _market_phrase(flow, hs_chg) -> tuple:
+    if pd.isna(flow):
+        return "资金数据不可用", "市场回应暂不判断"
+    if pd.isna(hs_chg):
+        return "指数数据不可用", "市场回应暂不判断"
+    hs_txt = ("指数同期上涨 " if hs_chg > 0 else "指数同期下跌 ") + f"{abs(hs_chg)*100:.2f}%"
+    same = np.sign(flow) * np.sign(hs_chg) > 0
+    return hs_txt, ("资金与市场同向" if same else "资金与市场方向相反")
+
+
 def stage_sentence(s):
-    """一句话说明当前阶段：方向 / 力度 / 持续性 / 同步性 四维合成。"""
-    w, p = s["w5"], s["prev5"]
+    """日报口径：先写最新单日脉冲，再写近 5 日累计（C0.1）。"""
+    w, p, d1 = s["w5"], s["prev5"], s["d1"]
     flow = w["flow"]
+    if pd.isna(d1["amt"]):
+        latest = f"最新交易日（{_md(d1['date'])}）CORE4 金额不可用"
+    else:
+        d = "净申购" if d1["amt"] > 0 else ("净赎回" if d1["amt"] < 0 else "净额为零")
+        latest = f"最新交易日（{_md(d1['date'])}）CORE4 {d} {_abs_amt(d1['amt'])} 亿元"
+        if pd.notna(d1["pct"]):
+            latest += f"（250 日分位 {d1['pct']:.0f}，「{d1['level']}」）"
+        if pd.notna(d1["pct"]) and (d1["pct"] >= 90 or d1["pct"] <= 10):
+            latest = "单日脉冲：" + latest
     if pd.isna(flow):
         dirn = "净额不可用"
     elif flow > 0:
@@ -427,25 +527,45 @@ def stage_sentence(s):
         chg = "力度较前 5 个交易日减弱"
     else:
         chg = "力度与前 5 个交易日基本持平"
-    if pd.isna(flow):
-        hs_txt, sync = "资金数据不可用", "市场回应暂不判断"
-    elif pd.isna(w["hs_chg"]):
-        hs_txt, sync = "指数数据不可用", "市场回应暂不判断"
-    else:
-        hs_txt = ("指数同期上涨 " if w["hs_chg"] > 0 else "指数同期下跌 ") + f"{abs(w['hs_chg'])*100:.2f}%"
-        same = np.sign(flow) * np.sign(w["hs_chg"]) > 0
-        sync = "资金与市场同向" if same else "资金与市场方向相反"
+    hs_txt, sync = _market_phrase(flow, w["hs_chg"])
     if pd.notna(s["pct250"]):
-        lv_txt = f"日度强度落在「{s['level']}」档（250 日分位 {s['pct250']:.0f}）"
+        lv_txt = f"日度强度落在「{s['level']}」档（份额分位 {s['pct250']:.0f}）"
     else:
         lv_txt = f"日度强度「{s['level']}」"
     prefix = (f"（当日数据不可用，以下档位与连续段为最近有效日 {s['last_valid'].date()} 的读数）"
               if s.get("data_missing") else "")
-    flow_part = "金额不可用" if pd.isna(flow) else f"{dirn} {abs(flow):,.0f} 亿元"
+    flow_part = "累计金额不可用" if pd.isna(flow) else f"累计{dirn} {_abs_amt(flow)} 亿元"
     share_part = f"{w['share']:+,.1f} 亿份" if pd.notna(w["share"]) else "份额不可用"
-    return prefix + (f"近 5 个交易日（{w['d0'].month} 月 {w['d0'].day} 日—{w['d1'].month} 月 {w['d1'].day} 日），"
-            f"核心四只沪深300ETF {flow_part}（{share_part}），{chg}；"
-            f"{lv_txt}；{hs_txt}，{sync}。")
+    return prefix + latest + "；" + (
+        f"近 5 个交易日（{_md(w['d0'])}—{_md(w['d1'])}）{flow_part}"
+        f"（{share_part}，单日区间 {_amt(w['amt_min'])} ~ {_amt(w['amt_max'])}），{chg}；"
+        f"{lv_txt}；{hs_txt}，{sync}。")
+
+
+def week_sentence(s):
+    """周报口径：本周合计 + 周内最大单日（日期）+ 收官日读数，避免只写周五（C0.1）。"""
+    w, d1 = s["w5"], s["d1"]
+    period = f"{_md(w['d0'])}—{_md(w['d1'])}"
+    label = "本周" if w["d1"].weekday() == 4 else "近 5 个交易日"
+    if pd.isna(w["flow"]):
+        return f"{label}（{period}）CORE4 金额不可用；" + "市场回应暂不判断。"
+    total = f"{label}（{period}）CORE4 合计 {_amt(w['flow'])} 亿元"
+    wtxt = "周内" if label == "本周" else "区间内"
+    if pd.notna(w["amt_max"]) and w["amt_max_day"] is not None:
+        if w["amt_max_day"] == d1["date"]:
+            max_txt = f"{wtxt}最大单日与收官日同为 {_amt(w['amt_max'])} 亿元（{_md(w['amt_max_day'])}）"
+        else:
+            max_txt = (f"{wtxt}最大单日 {_amt(w['amt_max'])} 亿元（{_md(w['amt_max_day'])}）")
+            if pd.notna(d1["amt"]):
+                max_txt += f"，收官日 {_amt(d1['amt'])} 亿元（{_md(d1['date'])}）"
+        if pd.notna(w["amt_min"]) and w["amt_min_day"] is not None and w["amt_min"] < 0:
+            max_txt += f"，最小单日 {_amt(w['amt_min'])} 亿元（{_md(w['amt_min_day'])}）"
+    else:
+        max_txt = f"{wtxt} {w['n']} 个交易日"
+    lv_txt = (f"日度强度「{s['level']}」（份额分位 {s['pct250']:.0f}）"
+              if pd.notna(s["pct250"]) else f"日度强度「{s['level']}」")
+    hs_txt, sync = _market_phrase(w["flow"], w["hs_chg"])
+    return f"{total}；{max_txt}；{lv_txt}；{hs_txt}，{sync}。"
 
 
 def persistence_sentence(s):
@@ -457,11 +577,19 @@ def persistence_sentence(s):
         head = (f"⚠️ 最新日（{s['last'].date()}）门禁未通过（{why}），"
                 f"当日流量不可用、不计为零；以下读数取最近有效日 {s['last_valid'].date()}。")
     if s["seg_dir"] == "申购":
-        seg_txt = f"资金已连续 {s['run_up']} 个交易日净申购（自 {s['seg_start'].month} 月 {s['seg_start'].day} 日起）"
+        if s["neutral_days"]:
+            seg_txt = (f"当前连续段 {s['run_len']} 个交易日（{s['run_up']} 个净申购日 + "
+                       f"{s['neutral_days']} 个中性日，自 {s['seg_start'].month} 月 {s['seg_start'].day} 日起）")
+        else:
+            seg_txt = f"资金已连续 {s['run_up']} 个交易日净申购（自 {s['seg_start'].month} 月 {s['seg_start'].day} 日起）"
     elif s["seg_dir"] == "赎回":
-        seg_txt = f"资金已连续 {s['run_dn']} 个交易日净赎回（自 {s['seg_start'].month} 月 {s['seg_start'].day} 日起）"
+        if s["neutral_days"]:
+            seg_txt = (f"当前连续段 {s['run_len']} 个交易日（{s['run_dn']} 个净赎回日 + "
+                       f"{s['neutral_days']} 个中性日，自 {s['seg_start'].month} 月 {s['seg_start'].day} 日起）")
+        else:
+            seg_txt = f"资金已连续 {s['run_dn']} 个交易日净赎回（自 {s['seg_start'].month} 月 {s['seg_start'].day} 日起）"
     else:
-        seg_txt = "最近有效日份额净变动为零，连续性中断"
+        seg_txt = "最近有效日金额落入中性带，连续性中断"
     if s["rev20"]:
         # 反向日的实际规模要写出来，否则"中断还是结束"的判断没有依据
         sign20 = np.sign(w20["flow"])
@@ -627,8 +755,8 @@ def build_html(s, state, charts):
                      f'本截面日早于该披露日，展示即为前视。')
         anchor_src = (f'本节不展示。锚点来源同为 2025 年报（法定披露截止 {DISCLOSURE_ASOF.date()}），'
                       f'本截面日早于该披露日。')
-    w5, w20 = s["w5"], s["w20"]
-    seg_n = s["run_up"] if s["seg_dir"] == "申购" else s["run_dn"] if s["seg_dir"] == "赎回" else 0
+    w5, w20, d1 = s["w5"], s["w20"], s["d1"]
+    seg_n = s["run_len"]
     seg_label = f"{seg_n} 日连续{s['seg_dir']}" if s["seg_dir"] != "—" else ""
     seg_label = seg_label + "（至今）" if seg_label else ""
 
@@ -664,6 +792,7 @@ def build_html(s, state, charts):
       <td class="num dim">{yi(g['w5_out'])}</td>
       <td class="num {'up' if (g['w20_net'] or 0) > 0 else 'down' if (g['w20_net'] or 0) < 0 else ''}">{yi(g['w20_net'])}</td>
       <td class="num dim sm">{top_txt}</td>
+      <td class="num dim sm hide-sm">{CARD_MAP.get(g['name'], '—')}</td>
     </tr>""")
 
     # 市场回应对比表
@@ -679,7 +808,8 @@ def build_html(s, state, charts):
     br_rows = [
         ("沪深300 区间涨跌", cell(w5["hs_chg"], p5["hs_chg"], lambda v, signed=False: pct(v) if pd.notna(v) else "—")),
         ("CORE4 净申赎（亿元）", cell(w5["flow"], p5["flow"], lambda v, signed=False: f"{v:+,.0f}" if pd.notna(v) else "—")),
-        ("净申购日数（日）", cell(w5["up_days"], p5["up_days"], lambda v, signed=False: f"{v:.0f}" if v is not None else "—")),
+        ("净申购日数（金额口径，±1 亿中性）", cell(w5["up_days_amt"], p5["up_days_amt"], lambda v, signed=False: f"{v:.0f}" if v is not None else "—")),
+        ("中性日数（±1 亿）", cell(w5["neutral_days"], p5["neutral_days"], lambda v, signed=False: f"{v:.0f}" if v is not None else "—")),
     ]
     br_html = "\n".join(
         f'<tr><td class="g">{k}</td>{v}</tr>' for k, v in br_rows)
@@ -759,6 +889,7 @@ border-radius:12px;padding:14px 16px;margin:0 0 6px;font-size:15.5px}}
 .chart.m1{{height:290px}}
 .chart.m2{{height:200px;margin-top:8px}}
 .chart.g{{height:190px;background:transparent;border:none}}
+.chart.bars{{height:260px;margin-top:10px}}
 .anchor{{display:flex;flex-wrap:wrap;gap:10px 22px;background:var(--card);border:1px solid var(--line);
 border-radius:var(--radius);padding:12px 14px;margin-top:10px}}
 .anchor .a{{font-size:13px;color:var(--text-2)}}
@@ -774,13 +905,16 @@ padding:12px 12px 8px;margin-top:10px}}
 .gstat{{font-size:11.5px;color:var(--text-3);margin:4px 2px 2px}}
 .cap{{font-size:12px;color:var(--text-3);margin:8px 0 0;line-height:1.7}}
 table{{width:100%;border-collapse:collapse;margin-top:10px;font-size:13px}}
+.table-wrap{{overflow-x:auto}}
 th,td{{padding:8px 6px;border-bottom:1px solid var(--line);text-align:right}}
 th{{font-weight:600;color:var(--text-3);font-size:11.5px;font-weight:normal}}
 th:first-child,td.g{{text-align:left}}
 td.g{{color:var(--text)}}
 tbody tr:last-child td{{border-bottom:none}}
-.kpi{{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:12px}}
-@media (max-width:560px){{.kpi{{grid-template-columns:repeat(2,1fr)}}}}
+.kpi{{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin-top:12px}}
+@media (max-width:560px){{.kpi{{grid-template-columns:repeat(2,1fr)}}
+.kpi .k:last-child:nth-child(odd){{grid-column:1/-1}}
+.hide-sm{{display:none}}}}
 .k{{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px}}
 .k .t{{font-size:11.5px;color:var(--text-3)}}
 .k .v{{font-size:17px;font-weight:650;margin-top:2px}}
@@ -804,7 +938,7 @@ details p{{margin:8px 0 0;line-height:1.8}}
 信号口径：核心四只沪深300ETF（CORE4），档位与连续性取同池字段；主图为全市场视角（CORE13）</p>
 
 <div class="lead">
-{stage_sentence(s).rstrip()}
+{week_sentence(s).rstrip()}
 <span class="chg">{change_sentence(s, state)}</span>
 </div>
 {gate_note}
@@ -814,10 +948,8 @@ details p{{margin:8px 0 0;line-height:1.8}}
 两图时间对齐、滚轮联动缩放。左侧指数、右侧份额，单位亿份。</p>
 <div id="main" class="chart m1"></div>
 <div id="ctl" class="chart m2"></div>
-<p class="cap"><b>怎么读</b>：橙线（重仓池）与红线（红利组）<b>同向＝全市场共同行为</b>，不能归因汇金；
-<b>背离＝变动集中在汇金重仓品种</b>（推断级）。橙线口径是 CORE13（13 只有汇金 ≥20% 披露的宽基），
-<b>与节奏层的 CORE4 数字不是同一个池子——不可相除、不可对读</b>，CORE4 只是它的子集。
-浅红底＝两个强承接窗口（2025-04 关税冲击周；{s['seg_start'].date()} 起至最新）。</p>
+<p class="cap"><b>怎么读</b>：橙线（CORE13）与红线（红利组）<b>同向＝全市场共同行为</b>；<b>背离＝变动集中在重仓品种</b>（推断级）。
+橙线 CORE13 与节奏层 CORE4 <b>不同池，不可相除、不可对读</b>。浅红底＝两个强承接窗口。</p>
 <div class="anchor">
 {anchor_html}
   <div class="src">{anchor_line}</div>
@@ -825,35 +957,42 @@ details p{{margin:8px 0 0;line-height:1.8}}
 
 <h2 class="sec">二、节奏层：方向、力度、持续性</h2>
 <div class="kpi">
+  <div class="k"><div class="t">最新单日（{d1['date'].strftime('%m-%d')}）</div>
+    <div class="v {'up' if d1['amt'] > 0 else 'down' if d1['amt'] < 0 else ''}">{_amt(d1['amt'])} 亿元</div>
+    <div class="n">份额 {d1['share']:+,.1f} 亿份｜分位 {'%.0f' % d1['pct'] if pd.notna(d1['pct']) else '—'}｜{d1['level']}</div></div>
   <div class="k"><div class="t">近 5 日净额</div>
-    <div class="v {'up' if w5['flow'] > 0 else 'down' if w5['flow'] < 0 else ''}">{w5['flow']:+,.0f} 亿元</div>
-    <div class="n">{w5['share']:+,.1f} 亿份｜{w5['n']} 个交易日</div></div>
+    <div class="v {'up' if w5['flow'] > 0 else 'down' if w5['flow'] < 0 else ''}">{_amt(w5['flow'])} 亿元</div>
+    <div class="n">{w5['share']:+,.1f} 亿份｜区间 {_amt(w5['amt_min'])} ~ {_amt(w5['amt_max'])}</div></div>
   <div class="k"><div class="t">近 20 日净额</div>
-    <div class="v {'up' if w20['flow'] > 0 else 'down' if w20['flow'] < 0 else ''}">{w20['flow']:+,.0f} 亿元</div>
+    <div class="v {'up' if w20['flow'] > 0 else 'down' if w20['flow'] < 0 else ''}">{_amt(w20['flow'])} 亿元</div>
     <div class="n">{w20['share']:+,.1f} 亿份｜反向日 {s['rev20']} 日</div></div>
   <div class="k"><div class="t">当前日度档位</div>
     <div class="v">{s['level']}</div>
-    <div class="n">250 日分位 {'%.0f' % s['pct250'] if pd.notna(s['pct250']) else '—'}（CORE4 同池口径）</div></div>
-  <div class="k"><div class="t">连续{'申购' if s['seg_dir'] == '申购' else '赎回' if s['seg_dir'] == '赎回' else '—'}</div>
-    <div class="v">{s['run_up'] if s['seg_dir'] == '申购' else s['run_dn'] if s['seg_dir'] == '赎回' else 0} 日</div>
-    <div class="n">自 {s['seg_start'].month} 月 {s['seg_start'].day} 日起</div></div>
+    <div class="n">份额分位 {'%.0f' % s['pct250'] if pd.notna(s['pct250']) else '—'}（CORE4 同池口径）</div></div>
+  <div class="k"><div class="t">连续段（{s['seg_dir']}）</div>
+    <div class="v">{s['run_len']} 日</div>
+    <div class="n">{(str(s['run_up']) + ' 申购') if s['seg_dir'] == '申购' else (str(s['run_dn']) + ' 赎回') if s['seg_dir'] == '赎回' else '—'} + {s['neutral_days']} 中性｜自 {s['seg_start'].month} 月 {s['seg_start'].day} 日起</div></div>
 </div>
 <div class="card">
   <p>{persistence_sentence(s)}</p>
 </div>
+<div id="flowbars" class="chart bars"></div>
+<p class="cap">近 60 个交易日 CORE4 <b>每个交易日</b>的净申赎（红正绿负，亿元）与沪深300（右轴）。
+与节奏层同池；门禁失败日留空，不画成 0。</p>
 
 <h2 class="sec">三、结构层：资金落在哪里</h2>
-<p class="sub">按指数分组，流入与流出分列（净额会把组内正负抵消、掩盖分化）。单位：亿元，按份额变化×前一日净值估算。</p>
+<p class="sub">按指数分组，品种净流入/净流出分列（净额会把组内正负抵消、掩盖分化）。单位：亿元，按份额变化×前一日净值估算。</p>
+<div class="table-wrap">
 <table>
-  <thead><tr><th>分组</th><th>近 5 日净额</th><th>流入</th><th>流出</th><th>近 20 日净额</th><th>组内最大单只</th></tr></thead>
+  <thead><tr><th>分组</th><th>近 5 日净额</th><th>品种净流入合计</th><th>品种净流出合计</th><th>近 20 日净额</th><th>组内最大单只</th><th class="hide-sm">对应图卡</th></tr></thead>
   <tbody>
 {chr(10).join(st_rows)}
   </tbody>
 </table>
+</div>
 <p class="cap">只统计池内 18 只宽基；"其他观察"含身份未经披露确认的品种，仅作对照，不并入核心口径。
-本表为<b>合并口径（5 行）</b>，下方图墙为<b>拆分口径（8 卡）</b>：上证50 与上证180、中证500 与中证1000、创业板与科创50 在表中各合并为一行、图中分开；
-表末"其他观察"一行的 3 只里，只有 563300 单独成卡（中证2000），红利两只（510880、512890）只参与本表统计、不单独成卡。
-本表行序按主线（沪深300 打头）；下方卡片按上证50、上证180 在前的顺序排列，两者行序不同，不影响数字。
+“品种净流入/流出”= 组内各只近 5 日净额按正负分列求和，<b>不是逐日现金流</b>；
+组与下方图卡的对应见“对应图卡”列。</p>
 
 <h3 class="sub3">两年轨迹：每组的指数与份额</h3>
 <p class="sub">上图看"钱进钱出到哪个指数"，下图看存量。橙线＝该组 ETF 场内份额合计（右轴，亿份，已按公告比例还原折算），
@@ -916,6 +1055,7 @@ details p{{margin:8px 0 0;line-height:1.8}}
 <script>
 var M = {json.dumps(charts["main"], ensure_ascii=False)};
 var W = {json.dumps(charts["wall"], ensure_ascii=False)};
+var B = {json.dumps(charts["bars"], ensure_ascii=False)};
 var AREAS = {json.dumps(areas, ensure_ascii=False)};
 var SEGLABEL = '{seg_label}';
 
@@ -1014,6 +1154,40 @@ c2.setOption({{
 }});
 echarts.connect('mm');
 
+/* ---------- 节奏层：近 60 日每日净申赎 + 沪深300 ---------- */
+var cB = echarts.init(document.getElementById('flowbars'));
+cB.setOption({{
+  animation: false, backgroundColor: 'transparent',
+  grid: {{left: 52, right: 56, top: 24, bottom: 32}},
+  tooltip: {{trigger: 'axis', axisPointer: {{type: 'shadow'}},
+    backgroundColor: bg, borderColor: ln, textStyle: {{color: fg, fontSize: 12}},
+    formatter: function (ps) {{
+      var i = ps[0].dataIndex;
+      var a = B.amt[i] == null ? '—' : (B.amt[i] > 0 ? '+' : '') + B.amt[i] + ' 亿元';
+      var s = B.share[i] == null ? '—' : (B.share[i] > 0 ? '+' : '') + B.share[i] + ' 亿份';
+      var q = B.pct[i] == null ? '—' : B.pct[i];
+      var h = B.hs[i] == null ? '—' : B.hs[i];
+      return B.d[i] + '<br/>CORE4 净申赎：' + a + '<br/>份额：' + s +
+        '<br/>250 日分位：' + q + '<br/>沪深300：' + h;
+    }}}},
+  xAxis: {{type: 'category', data: B.d, boundaryGap: true,
+    axisLabel: {{color: txt3, fontSize: 9, formatter: function (v) {{ return v.slice(5); }}}},
+    axisLine: {{lineStyle: {{color: ln}}}}, axisTick: {{show: false}}}},
+  yAxis: [
+    {{type: 'value', scale: true, axisLabel: {{color: txt3, fontSize: 10}},
+      splitLine: {{lineStyle: {{color: ln}}}}}},
+    {{type: 'value', scale: true, axisLabel: {{color: csiC, fontSize: 10}}, splitLine: {{show: false}}}}
+  ],
+  series: [
+    {{name: 'CORE4 净申赎', type: 'bar', data: B.amt, barMaxWidth: 12,
+      itemStyle: {{color: function (p) {{
+        return p.value >= 0 ? (dark ? '#ff5a4d' : '#d81e06') : (dark ? '#31c07a' : '#0a9b52');
+      }}}}}},
+    {{name: '沪深300（右轴）', type: 'line', yAxisIndex: 1, data: B.hs, showSymbol: false,
+      lineStyle: {{width: 1.4, color: csiC}}, itemStyle: {{color: csiC}}}}
+  ]
+}});
+
 /* ---------- 结构层图墙：每组的指数与份额 ---------- */
 var gcharts = [];
 W.forEach(function (g, i) {{
@@ -1096,10 +1270,11 @@ def _inline_echarts(html: str) -> str:
     return html.replace(tag, "<script>" + src.read_text(encoding="utf-8") + "</script>")
 
 
-def render(as_of=None, write_state=True, inline_assets=False):
+def render(as_of=None, write_state=True, inline_assets=False, kind="周报"):
     """生成产品页，返回 (页面路径, stats)。
 
-    只读上游数据与台账，只写 output/。供 scripts/daily.py 与命令行共用。
+    只读上游数据与台账，只写 output/。供 scripts/daily.py 与 scripts/weekly.py 共用。
+    kind="周报" 时额外写 output/pages/weekly/latest.html 稳定入口。
     """
     df, c4, c13, hs, sh, closes = load_data()
     if as_of:
@@ -1125,8 +1300,12 @@ def render(as_of=None, write_state=True, inline_assets=False):
         html = _inline_echarts(html)
     else:
         _ensure_assets(OUT_DIR)
-    out = OUT_DIR / f"大资金承接观察-周报节选-{s['last'].strftime('%Y%m%d')}.html"
+    out = OUT_DIR / f"大资金承接观察-{kind}-{s['last'].strftime('%Y%m%d')}.html"
     out.write_text(html, encoding="utf-8")
+    if kind == "周报":
+        latest_dir = OUT_DIR / "weekly"
+        latest_dir.mkdir(parents=True, exist_ok=True)
+        (latest_dir / "latest.html").write_text(html, encoding="utf-8")
 
     if write_state:
         STATE.parent.mkdir(parents=True, exist_ok=True)
@@ -1155,7 +1334,7 @@ def main():
     print(f"输出：{out}")
     print(f"最新日 {s['last'].date()}｜档位(CORE4) {s['level']}｜近5日 {s['w5']['flow']:+,.0f} 亿元"
           f"｜近20日 {s['w20']['flow']:+,.0f} 亿元｜连续{s['seg_dir']} "
-          f"{s['run_up'] if s['seg_dir'] == '申购' else s['run_dn']} 日")
+          f"{s['run_len']} 日")
 
 
 if __name__ == "__main__":

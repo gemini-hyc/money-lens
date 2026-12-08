@@ -9,9 +9,11 @@ from money import page, signals
 pytestmark = pytest.mark.requires_data
 
 
-def test_page_renders_with_core_sections():
+def test_page_renders_with_core_sections(tmp_path, monkeypatch):
     df = signals.build()
     signals.write_ledger(df)
+    monkeypatch.setattr(page, "OUT_DIR", tmp_path)
+    monkeypatch.setattr(page, "STATE", tmp_path / "state.json")
 
     usable = df[df["gate_ok"].fillna(False).astype(bool)]
     assert not usable.empty, "没有任何一天通过门禁，无法冒烟"
@@ -22,7 +24,12 @@ def test_page_renders_with_core_sections():
 
     assert "大资金承接观察" in html
     assert "echarts" in html
+    assert "flowbars" in html
+    assert "对应图卡" in html
+    assert "行序不同" not in html
     assert "影子期" not in html
     assert "render_obs_section" not in html
     assert s["last"].strftime("%Y-%m-%d") <= as_of
+    assert out.name.startswith("大资金承接观察-周报-")
+    assert (page.OUT_DIR / "weekly" / "latest.html").exists()
     assert out.stat().st_size > 20_000, "页面过小，可能渲染失败"

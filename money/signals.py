@@ -45,6 +45,7 @@ MAIN_INDEX = str(_CFG.get("report.main_index", "000300.SH"))
 
 ROLL = 250          # 滚动分位窗口
 MIN_HIST = 120      # 样本 <120 日不出档位
+NEUTRAL_BAND = float(_CFG.get("report.neutral_band_yi", 1.0))  # 金额方向中性带（亿元）
 
 
 def read_panel(directory: Path, codes: list) -> pd.DataFrame:
@@ -100,6 +101,65 @@ def apply_gate(dsh: pd.Series) -> tuple:
 def pool_complete(missing: list, members: list) -> bool:
     """该池成员当日是否全部在场（缺一只即禁出该池流量，防 NaN 被当 0）。"""
     return not any(c in set(missing) for c in members)
+
+
+def amount_run_series(amounts: pd.Series, band: float) -> pd.DataFrame:
+    """按金额方向计算连续段（C0.3）。
+
+    规则：
+      - |amount| < band → 中性；
+      - 中性日不开启连续段，也不打断已有的 1 个中性日；
+      - 连续第 2 个中性日 → 视为中断，计数清零；
+      - 反向日 → 开始新段；
+      - 缺失（NaN）→ 清零，连续性不跨缺失日。
+
+    返回列：dir_amt_CORE4（当日 +1/0/-1）、run_dir_amt（当前段方向）、
+    run_up_amt / run_dn_amt（有效方向天数）、run_len_amt（跨的交易日数，含 1 个中性日）、
+    neutral_days（段内中性日数）。
+    """
+    days, dirs, ups, dns, lens, neuts = [], [], [], [], [], []
+    cur = 0
+    up = dn = ln = nt = streak = 0
+    for v in amounts:
+        if pd.isna(v):
+            cur = up = dn = ln = nt = streak = 0
+            d = 0
+        else:
+            d = 1 if v >= band else (-1 if v <= -band else 0)
+            if d == 0:
+                if cur == 0:
+                    up = dn = ln = nt = streak = 0
+                else:
+                    streak += 1
+                    if streak >= 2:
+                        cur = up = dn = ln = nt = streak = 0
+                    else:
+                        nt += 1
+                        ln += 1
+            elif d == cur:
+                streak = 0
+                if d > 0:
+                    up += 1
+                else:
+                    dn += 1
+                ln += 1
+            else:
+                cur, streak = d, 0
+                up = 1 if d > 0 else 0
+                dn = 1 if d < 0 else 0
+                ln, nt = 1, 0
+        days.append(d)
+        dirs.append(cur)
+        ups.append(up)
+        dns.append(dn)
+        lens.append(ln)
+        neuts.append(nt)
+    return pd.DataFrame(
+        {"dir_amt_CORE4": days, "run_dir_amt": dirs,
+         "run_up_amt": ups, "run_dn_amt": dns,
+         "run_len_amt": lens, "neutral_days": neuts},
+        index=amounts.index,
+    )
 
 
 def build() -> pd.DataFrame:
@@ -257,6 +317,8 @@ def build() -> pd.DataFrame:
         recs.append(rec)
 
     df = pd.DataFrame(recs).set_index("date")
+    # 金额口径连续段（C0.3）：legacy run_up/run_dn 仍为份额口径，页面展示改用 *_amt。
+    df = df.join(amount_run_series(df["s1_amt_CORE4"], NEUTRAL_BAND))
 
     # 异动：逐只 trailing-250 日金额流量的 95 分位（无前视）
     # ⚠️ 缺失保持 NaN（2026-11-04 修）：此前 fillna(0.0) 把门禁失败日（_damt 为空）
