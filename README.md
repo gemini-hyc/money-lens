@@ -127,9 +127,10 @@ open output/pages/weekly/latest.html
 config/          config.yaml（路径/指数）+ pools.py（池成分唯一来源）
 money/
   signals.py     份额面板 → S1~S6 → 日频台账（纯计算）
-  page.py        周报页 + 日报/周报分派（公开 API 门面）
+  page.py        公开 API 门面 + 日报/周报分派
   page_common.py 路径/池常量、份额面板读取、窗口统计、格式与资源
   page_daily.py  日报页：当日快照、18 只明细、毛额集中度、10 日节奏
+  page_weekly.py 周报页：26 周柱、周度分位、6×9 轮动矩阵、长周期折叠
   weeks.py       周定义 + week_slice()（页面与 verify 共用）
   health.py      份额数据逐日体检
   freshness.py   "数据未就绪"与"非交易日"的判定
