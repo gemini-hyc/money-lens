@@ -39,5 +39,12 @@ def test_page_renders_with_core_sections(tmp_path, monkeypatch):
     daily_out, _ = page.render(as_of, write_state=False, kind="日报")
     daily_html = daily_out.read_text(encoding="utf-8")
     assert "最新交易日" in daily_html
+    assert "daily18" in daily_html
+    assert "250 日分位" in daily_html
+    assert "当日 18 只" in daily_html
+    assert "gcard" not in daily_html
+    assert "两年轨迹" not in daily_html
+    assert "近 60 个交易日" not in daily_html
+    assert 'id="main"' not in daily_html and 'id="ctl"' not in daily_html
     assert daily_out.name.startswith("大资金承接观察-日报-")
     assert out.stat().st_size > 20_000, "页面过小，可能渲染失败"

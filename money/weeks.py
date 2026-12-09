@@ -28,3 +28,28 @@ def previous_week(run_date, trade_dates: Iterable[pd.Timestamp]) -> Tuple[pd.Tim
     if not week:
         raise ValueError(f"{prev_monday.date()} 起的上一周没有交易日")
     return week[-1], len(week), week[0]
+
+
+def week_slice(df, week_start, week_end, trade_dates=None) -> dict:
+    """按日期边界切出“本周”，页面与 verify 共用，禁止再按“最后 N 个有效日”切。
+
+    - `n_expected`：交易日历中本周应有的交易日数；日历为空时退回台账索引；
+    - `n_valid`：其中 gate_ok=True 的天数；
+    - `days`：有效交易日列表（升序），供周度聚合使用。
+
+    门禁失败日不会把上周的交易日补进来；它只会让 `n_valid < n_expected`。
+    """
+    start = pd.Timestamp(week_start).normalize()
+    end = pd.Timestamp(week_end).normalize()
+    if trade_dates is not None and len(trade_dates):
+        expected = sorted(pd.Timestamp(d).normalize() for d in trade_dates
+                          if start <= pd.Timestamp(d).normalize() <= end)
+    else:
+        expected = sorted(pd.Timestamp(d).normalize() for d in df.index
+                          if start <= pd.Timestamp(d).normalize() <= end)
+    valid = [d for d in expected
+             if d in df.index
+             and pd.notna(df.at[d, "gate_ok"])
+             and bool(df.at[d, "gate_ok"])]
+    return {"days": valid, "n_valid": len(valid), "n_expected": len(expected),
+            "week_start": start, "week_end": end}

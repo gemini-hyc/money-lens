@@ -89,7 +89,14 @@ open output/pages/weekly/latest.html
 | 份额数据体检 | `python -m money.health --tail 30` / `--bad`（`WARN` 是常态；`BAD/MISS` 要处理；未登记折算标 `SPLIT?`） |
 | 怀疑信号算错 | `make selftest`（7 项，必须全 PASS） |
 
-### 页面怎么读（六段，按顺序）
+### 日报页怎么读（`make daily-page`，四段）
+
+1. **当日快照**：6 张 KPI（CORE4 / CORE13 / 沪深300 / 连续段 / 毛额集中度 / 异动）
+2. **当日 18 只**：横向条形图 + 全量明细（金额、份额变化、占存量、250 日分位、异动）
+3. **近 10 个交易日节奏**：CORE4 / CORE13 / 沪深300 / 四象限 / 档位 / 非 CORE4 / 红利对照 / Top1
+4. **市场回应 + 上周证伪**：当日与近 5 日配对；不写前瞻方向判断
+
+### 周报页怎么读（`make weekly`，六段，按顺序）
 
 1. **顶部结论段 + 主图**：周报先写"本周合计 + 周内最大单日 + 收官日"；标题下有数据质量行（份额日期/门禁覆盖/近 30 日体检）；主图是中证全指 × CORE13 份额 × 红利对照
 2. **节奏层**：5 张 KPI（最新单日 / 近 5 日 / 近 20 日 / 档位 / 连续段）+ 近 60 日每日净申赎柱图 —— "最新一天多强、这一段多久"
@@ -119,7 +126,10 @@ open output/pages/weekly/latest.html
 config/          config.yaml（路径/指数）+ pools.py（池成分唯一来源）
 money/
   signals.py     份额面板 → S1~S6 → 日频台账（纯计算）
-  page.py        台账 + 指数 → 产品页 HTML
+  page.py        周报页 + 日报/周报分派（公开 API 门面）
+  page_common.py 路径/池常量、份额面板读取、窗口统计、格式与资源
+  page_daily.py  日报页：当日快照、18 只明细、毛额集中度、10 日节奏
+  weeks.py       周定义 + week_slice()（页面与 verify 共用）
   health.py      份额数据逐日体检
   freshness.py   "数据未就绪"与"非交易日"的判定
   assets/        随仓库分发的 echarts.min.js（离线可用）
