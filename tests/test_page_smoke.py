@@ -24,7 +24,11 @@ def test_page_renders_with_core_sections(tmp_path, monkeypatch):
 
     assert "大资金承接观察" in html
     assert "echarts" in html
-    assert "flowbars" in html
+    assert "wkbars" in html
+    assert "近 26 周" in html or "26 周周度净申赎" in html
+    assert "近 8 周池别轮动" in html
+    assert "周度强度" in html
+    assert "近 60 个交易日" not in html
     assert "对应图卡" in html
     assert "行序不同" not in html
     assert "影子期" not in html
@@ -34,7 +38,7 @@ def test_page_renders_with_core_sections(tmp_path, monkeypatch):
     assert s["last"].strftime("%Y-%m-%d") <= as_of
     assert out.name.startswith("大资金承接观察-周报-")
     assert (page.OUT_DIR / "weekly" / "latest.html").exists()
-    assert "cB.resize()" in html
+    assert "cW.resize()" in html
 
     daily_out, _ = page.render(as_of, write_state=False, kind="日报")
     daily_html = daily_out.read_text(encoding="utf-8")

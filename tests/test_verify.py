@@ -111,3 +111,26 @@ def test_seg_end_ignores_future_segment_in_replay():
     df.loc[idx[8]:, "run_len_amt"] = 1
     rows = verify.evaluate_falsifiers(df, state, idx[6])
     assert rows[3]["status"] == "holding"
+
+
+def test_build_state_uses_date_boundary_and_records_coverage():
+    idx = pd.bdate_range("2026-11-30", periods=10)  # 两周，含 12-04 周五
+    df = pd.DataFrame({
+        "gate_ok": True,
+        "s1_amt_CORE4": 10.0,
+        "level_CORE4": "强净申购",
+        "run_up_amt": range(1, 11),
+        "run_dn_amt": 0,
+        "run_len_amt": range(1, 11),
+    }, index=idx)
+    df.loc[pd.Timestamp("2026-12-02"), "gate_ok"] = False
+
+    state = verify.build_state(df, pd.Timestamp("2026-12-04"),
+                               trade_dates=list(idx))
+
+    assert state["schema"] == 3
+    assert state["week_days"] == 4
+    assert state["n_valid"] == 4
+    assert state["n_expected"] == 5
+    assert state["week_flow"] == 40.0
+    assert state["week_end"] == "2026-12-04"

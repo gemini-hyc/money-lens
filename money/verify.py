@@ -7,6 +7,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from money.weeks import week_slice
+
 FALSIFIERS: list[dict] = [
     {"id": "flow_flip", "kind": "flow_sign", "window": 5, "threshold": 0},
     {"id": "level_decay", "kind": "level_run", "days": 3,
@@ -28,19 +30,25 @@ def _seg(df: pd.DataFrame, day) -> tuple[str, pd.Timestamp | None]:
 
 
 def build_state(df: pd.DataFrame, week_end, week_days: int | None = None,
-                hs_chg_week: float = float("nan")) -> dict:
-    view = df.loc[: pd.Timestamp(week_end)]
-    valid = list(view.index[view["gate_ok"].fillna(False).astype(bool)])
-    if not valid:
+                hs_chg_week: float = float("nan"), week_start=None,
+                trade_dates=None) -> dict:
+    week_end = pd.Timestamp(week_end).normalize()
+    view = df.loc[:week_end]
+    if week_start is None:
+        week_start = week_end - pd.Timedelta(days=week_end.weekday())
+    ws = week_slice(df, week_start, week_end, trade_dates)
+    days = ws["days"]
+    if not days:
         raise ValueError("该周没有有效交易日")
-    days = valid[-(week_days or 5):]
     last = days[-1]
     flow = float(view.loc[days, "s1_amt_CORE4"].sum())
     seg_dir, seg_start = _seg(view, last)
     return {
-        "schema": 2,
+        "schema": 3,
         "week_end": last.strftime("%Y-%m-%d"),
         "week_days": len(days),
+        "n_valid": len(days),
+        "n_expected": ws["n_expected"],
         "week_flow": round(flow, 2),
         "level": str(view.at[last, "level_CORE4"]),
         "seg_dir": seg_dir,

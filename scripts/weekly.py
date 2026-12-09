@@ -88,7 +88,8 @@ def main() -> int:
     )
     if not args.date:
         state = verify.build_state(full, week_end, week_days,
-                                   hs_chg_week=s["w5"]["hs_chg"])
+                                   hs_chg_week=s["w5"]["hs_chg"],
+                                   trade_dates=trade_dates)
         verify.write_state(_CFG.weekly_state_dir, state)
     print(f"页面：{out}")
     if verify_rows:
