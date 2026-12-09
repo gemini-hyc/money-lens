@@ -90,38 +90,49 @@ def test_validate_split_events_catches_bad_config():
     assert len(issues) >= 3
 
 
-def test_unregistered_core4_split_stops_gate(monkeypatch):
+def _stub_gate_build(monkeypatch, tmp_path, fake):
     from money import signals
-    from money.conversions import Candidate
+    from config.pools import POOLS
 
-    fake = Candidate(
-        code="510300.SH", nav_date=pd.Timestamp("2026-12-04"),
+    idx = pd.bdate_range("2026-11-25", periods=8)  # 末个交易日 2026-12-04
+    codes = POOLS["POOL18"]
+    shares = pd.DataFrame(1.0, index=idx, columns=codes)
+    navs = pd.DataFrame(1.0, index=idx, columns=codes)
+    counts = pd.Series(len(codes), index=idx)
+    monkeypatch.setattr(signals, "read_panel_with_counts",
+                        lambda *a, **k: (shares, counts))
+    monkeypatch.setattr(signals, "read_panel", lambda *a, **k: navs)
+    monkeypatch.setattr(signals, "load_benchmarks", lambda *a, **k: {})
+    monkeypatch.setattr(signals, "detect_conversions", lambda *a, **k: [fake])
+    idir = tmp_path / "index"
+    idir.mkdir()
+    pd.DataFrame({"trade_date": idx.strftime("%Y%m%d"), "close": 100.0}).to_parquet(
+        idir / "000300.SH.parquet")
+    monkeypatch.setattr(signals, "IDX_DIR", idir)
+    return signals.build()
+
+
+def _fake(code):
+    from money.conversions import Candidate
+    return Candidate(
+        code=code, nav_date=pd.Timestamp("2026-12-04"),
         share_date=pd.Timestamp("2026-12-04"),
         bridge_start=pd.Timestamp("2026-12-04"), bridge_end=pd.Timestamp("2026-12-04"),
         excess_nav_log=-0.69, share_log=0.69, residual=0.0,
         benchmark="000300.SH", confidence="HIGH", registered=False,
     )
-    monkeypatch.setattr(signals, "detect_conversions", lambda *a, **k: [fake])
-    df = signals.build()
+
+
+def test_unregistered_core4_split_stops_gate(monkeypatch, tmp_path):
+    df = _stub_gate_build(monkeypatch, tmp_path, _fake("510300.SH"))
     row = df.loc[pd.Timestamp("2026-12-04")]
     assert not bool(row["gate_ok"])
     assert "510300.SH" in str(row["split_suspect"])
     assert pd.isna(row["s1_amt_CORE4"])
 
 
-def test_unregistered_core13_only_stops_core13(monkeypatch):
-    from money import signals
-    from money.conversions import Candidate
-
-    fake = Candidate(
-        code="510050.SH", nav_date=pd.Timestamp("2026-12-04"),
-        share_date=pd.Timestamp("2026-12-04"),
-        bridge_start=pd.Timestamp("2026-12-04"), bridge_end=pd.Timestamp("2026-12-04"),
-        excess_nav_log=-0.69, share_log=0.69, residual=0.0,
-        benchmark="000016.SH", confidence="HIGH", registered=False,
-    )
-    monkeypatch.setattr(signals, "detect_conversions", lambda *a, **k: [fake])
-    df = signals.build()
+def test_unregistered_core13_only_stops_core13(monkeypatch, tmp_path):
+    df = _stub_gate_build(monkeypatch, tmp_path, _fake("510050.SH"))
     row = df.loc[pd.Timestamp("2026-12-04")]
     assert bool(row["gate_ok"])
     assert pd.notna(row["s1_amt_CORE4"])
