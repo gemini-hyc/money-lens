@@ -121,9 +121,24 @@ def _legacy_rows() -> list[dict]:
              "status": "na", "progress": ""}]
 
 
+def coverage_text(state: dict) -> str:
+    """证伪表的覆盖标注：schema 3 写有效/应有多少日，旧 schema 2 写覆盖未知。"""
+    if state.get("schema") != 3:
+        return "覆盖未知（旧 schema 2）"
+    nv, ne = state.get("n_valid"), state.get("n_expected")
+    if nv is None or ne is None:
+        return "覆盖未知"
+    suffix = "（残缺周）" if int(nv) < int(ne) else ""
+    return f"有效 {int(nv)}/{int(ne)} 日{suffix}"
+
+
 def evaluate_falsifiers(df: pd.DataFrame, state: dict, as_of) -> list[dict]:
-    if state.get("schema") != 2 or not state.get("falsifiers"):
-        return _legacy_rows()
+    coverage = coverage_text(state)
+    if state.get("schema") not in (2, 3) or not state.get("falsifiers"):
+        rows = _legacy_rows()
+        for r in rows:
+            r["coverage"] = coverage
+        return rows
     wd = int(state.get("week_days") or 5)
     days = _obs(df, state, as_of, wd)
     rows = []
@@ -201,6 +216,8 @@ def evaluate_falsifiers(df: pd.DataFrame, state: dict, as_of) -> list[dict]:
             rows.append({"id": fid, "desc": "连续段方向/起点改变",
                          "observed": f"{cur_dir}，自 {cur_start.date() if cur_start is not None else '—'}",
                          "status": "holding" if same else "triggered", "progress": ""})
+    for r in rows:
+        r["coverage"] = coverage
     return rows
 
 

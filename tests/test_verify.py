@@ -134,3 +134,22 @@ def test_build_state_uses_date_boundary_and_records_coverage():
     assert state["n_expected"] == 5
     assert state["week_flow"] == 40.0
     assert state["week_end"] == "2026-12-04"
+
+
+def test_schema3_evaluates_and_marks_coverage():
+    df, idx = _df()
+    state = _state(idx)
+    state["schema"] = 3
+    state["n_valid"] = 4
+    state["n_expected"] = 5
+
+    rows = verify.evaluate_falsifiers(df, state, idx[-1])
+
+    assert rows[0]["status"] != "na"
+    assert rows[0]["coverage"] == "有效 4/5 日（残缺周）"
+
+
+def test_schema2_coverage_is_unknown():
+    df, idx = _df()
+    rows = verify.evaluate_falsifiers(df, _state(idx), idx[-1])
+    assert rows[0]["coverage"] == "覆盖未知（旧 schema 2）"

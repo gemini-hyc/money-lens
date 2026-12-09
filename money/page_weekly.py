@@ -60,7 +60,9 @@ def _weekly_history(df, hs, trade_dates, week_end, n_weeks: int = 53) -> list[di
     recs = []
     for per, g in sub.groupby("_wk", sort=True):
         start = per.start_time.normalize()
-        end = g.index[-1]
+        # 用周周期的自然结束日，而不是“组内最后一行”：
+        # 若周五整行缺席，组内最后一行会变成周四，n_expected 会少算 1 天。
+        end = min(per.end_time.normalize(), week_end)
         recs.append(_weekly_record(df, hs, start, end, trade_dates))
     return recs[-n_weeks:]
 
@@ -234,6 +236,17 @@ def _floor_line(s):
     return "仅采用份额约束法，是下界不是点估计；台账文件本次不可读，故不展示具体数值。"
 
 
+def _week_change_sentence(s) -> str:
+    prev = s.get("prev5") or {}
+    cur = s["w5"]
+    if not prev.get("days") or pd.isna(prev.get("flow")):
+        return "上周无可比数据，本周作为首期基线。"
+    date = prev.get("d1")
+    date_txt = date.strftime("%Y-%m-%d") if date is not None else "上一周"
+    return (f"上周（{date_txt}）CORE4 {_amt(prev['flow'])} 亿元、沪深300 {pct(prev.get('hs_chg'))}；"
+            f"本周 CORE4 {_amt(cur['flow'])} 亿元、沪深300 {pct(cur.get('hs_chg'))}。")
+
+
 def build_weekly_html(s, charts, verify_rows=None) -> str:
     w = s["w5"]
     weekly = s["weekly"]
@@ -292,17 +305,23 @@ def build_weekly_html(s, charts, verify_rows=None) -> str:
     if verify_rows:
         rows = "".join(
             f'<tr><td class="g">{r["desc"]}</td><td>{r["observed"]}</td>'
-            f'<td>{verify.STATUS_TEXT.get(r["status"], r["status"])}</td></tr>'
+            f'<td>{verify.STATUS_TEXT.get(r["status"], r["status"])}</td>'
+            f'<td class="dim sm">{r.get("coverage", "—")}</td></tr>'
             for r in verify_rows)
-        verify_block = ('<table><thead><tr><th>上周证伪条件</th><th>本周观测</th><th>状态</th></tr>'
-                        f'</thead><tbody>{rows}</tbody></table>')
+        verify_block = ('<table><thead><tr><th>上周证伪条件</th><th>本周观测</th>'
+                        '<th>状态</th><th>本周覆盖</th></tr></thead>'
+                        f'<tbody>{rows}</tbody></table>')
     else:
-        verify_block = f"<p>{base.change_sentence(s, None)}</p>"
+        verify_block = "<p>暂无上期状态文件，本期作为首期基线。</p>"
     fals = "".join(f"<li>{x.replace('近 5 日', '本周')}</li>" for x in base.falsifiers(s))
 
     # 轮动矩阵
-    labels = [r["end"].strftime("%m-%d") for r in weekly["bars"][-8:]]
-    covers = [f'{r["n"]}/{r["n_expected"]}' for r in weekly["bars"][-8:]]
+    bars8 = weekly["bars"][-8:]
+    labels = [r["end"].strftime("%m-%d") for r in bars8]
+    covers = [f'{r["n"]}/{r["n_expected"]}' for r in bars8]
+    while len(labels) < 8:
+        labels.insert(0, "—")
+        covers.insert(0, "—")
     head = "".join(f'<th title="有效 {c} 日">{lab}</th>' for lab, c in zip(labels, covers))
     mrows = []
     for row in weekly["matrix"]:
@@ -416,6 +435,14 @@ padding:12px 12px 8px;margin-top:10px}}
 .gcard h3{{font-size:13.5px;margin:0 0 4px}}
 .gnote{{font-size:11.5px;color:var(--text-3);margin:0 0 4px;line-height:1.6}}
 .gstat{{font-size:11.5px;color:var(--text-3);margin:4px 2px 2px}}
+.chart.m1{{height:290px}}
+.chart.m2{{height:200px;margin-top:8px}}
+.card{{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);
+padding:14px 16px;margin-top:14px}}
+.card p{{margin:0 0 10px}} .card p:last-child{{margin-bottom:0}}
+.card h3{{font-size:14px;margin:0 0 8px}}
+.sub3{{font-size:15px;margin:20px 0 4px}}
+@media (max-width:640px){{.hide-sm{{display:none}}}}
 details{{margin-top:18px;font-size:12px;color:var(--text-3)}}
 details summary{{cursor:pointer;color:var(--text-2)}}
 details p{{margin:8px 0 0;line-height:1.8}}
@@ -430,13 +457,13 @@ details p{{margin:8px 0 0;line-height:1.8}}
 <p class="sub dim">{s['quality_text']}</p>
 
 <div class="lead">{base.week_sentence(s).rstrip()}
-<span class="chg">{base.change_sentence(s, None).replace("近 5 日", "本周")}</span></div>
+<span class="chg">{_week_change_sentence(s)}</span></div>
 {gate_note}
 
 <h2 class="sec">一、26 周周度净申赎</h2>
 <div id="wkbars" class="chart"></div>
 <p class="cap">周度＝该周有效交易日之和，不是周五单日；分位按周内日均净额计算。
-柱顶 `*` 表示本周有效日少于应有交易日，不代表资金缩量。</p>
+横轴日期旁的 `*` 表示本周有效日少于应有交易日，不代表资金缩量。</p>
 
 <h2 class="sec">二、周度节奏</h2>
 <div class="kpi">
@@ -495,14 +522,14 @@ details p{{margin:8px 0 0;line-height:1.8}}
 </table>
 <p class="cap">{base.sync_sentence(s).replace("近 5 日", "本周").replace("前 5 日", "上周")}</p>
 
-<details>
+<details id="det-long">
 <summary>长周期主图与披露锚点（点开）</summary>
 <div class="anchor">{anchor_cards}<div class="src">{anchor_line}</div></div>
 <div id="main" class="chart m1"></div>
 <div id="ctl" class="chart m2"></div>
 </details>
 
-<details>
+<details id="det-wall">
 <summary>8 卡图墙：各组指数与份额（点开）</summary>
 {wall_cards}
 <p class="cap">{wall_sum}</p>
@@ -711,6 +738,19 @@ window.addEventListener('resize', function () {{
   cW.resize(); c1.resize(); c2.resize();
   gcharts.forEach(function (c) {{ c.resize(); }});
 }});
+
+function bindDetailsResize(id, fns) {{
+  var el = document.getElementById(id);
+  if (!el) return;
+  el.addEventListener('toggle', function () {{
+    if (!el.open) return;
+    setTimeout(function () {{ fns.forEach(function (f) {{ f(); }}); }}, 30);
+  }});
+}}
+bindDetailsResize('det-long', [function () {{ c1.resize(); c2.resize(); }}]);
+bindDetailsResize('det-wall', [function () {{
+  gcharts.forEach(function (c) {{ c.resize(); }});
+}}]);
 </script>
 </body>
 </html>

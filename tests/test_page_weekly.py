@@ -3,8 +3,8 @@ import numpy as np
 import pandas as pd
 
 from config.pools import POOLS
-from money.page_weekly import (_weekly_percentile, _weekly_streak,
-                               build_weekly_stats)
+from money.page_weekly import (_weekly_history, _weekly_percentile,
+                               _weekly_streak, build_weekly_stats)
 
 
 def _frame(n: int = 300):
@@ -93,3 +93,19 @@ def test_matrix_is_six_by_eight_with_delta():
     assert core["vals"][-1] == 50.0
     assert core["delta"] == 45.0
     assert core["peak"] == 50.0
+
+
+def test_history_uses_natural_week_end_when_friday_is_missing():
+    idx = pd.bdate_range("2026-11-02", periods=15)  # 3 周
+    df, c4, c13, hs = _frame()
+    df = df.iloc[:0]  # 只借用列结构
+    df = pd.DataFrame({"gate_ok": True, "s1_amt_CORE4": 10.0,
+                       "s1_share_CORE4": 1.0}, index=idx)
+    df = df.drop(pd.Timestamp("2026-11-13"))  # 第二周周五整行缺席
+    hs = pd.Series(3000.0, index=idx)
+
+    hist = _weekly_history(df, hs, list(idx), pd.Timestamp("2026-11-20"), 10)
+    week2 = [r for r in hist if r["start"] == pd.Timestamp("2026-11-09")][0]
+
+    assert week2["n"] == 4
+    assert week2["n_expected"] == 5, "周五缺席不能把应有交易日算成 4"

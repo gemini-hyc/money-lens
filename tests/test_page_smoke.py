@@ -39,6 +39,8 @@ def test_page_renders_with_core_sections(tmp_path, monkeypatch):
     assert out.name.startswith("大资金承接观察-周报-")
     assert (page.OUT_DIR / "weekly" / "latest.html").exists()
     assert "cW.resize()" in html
+    assert "det-long" in html and "det-wall" in html
+    assert "bindDetailsResize('det-long'" in html
 
     daily_out, _ = page.render(as_of, write_state=False, kind="日报")
     daily_html = daily_out.read_text(encoding="utf-8")
